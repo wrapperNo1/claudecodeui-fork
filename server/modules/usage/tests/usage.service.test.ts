@@ -12,7 +12,7 @@ import {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-test('parseUsageEvent weights assistant usage and ignores other lines', () => {
+test('parseUsageEvent counts one request per assistant usage line and ignores other lines', () => {
   const line = JSON.stringify({
     type: 'assistant',
     timestamp: '2026-12-01T10:00:00.000Z',
@@ -20,7 +20,7 @@ test('parseUsageEvent weights assistant usage and ignores other lines', () => {
     message: { id: 'm1', usage: { input_tokens: 10, output_tokens: 2, cache_creation_input_tokens: 4, cache_read_input_tokens: 100 } },
   });
   const event = parseUsageEvent(line);
-  assert.equal(event?.weight, 10 + 10 + 5 + 10);
+  assert.equal(event?.weight, 1);
   assert.equal(event?.key, 'm1:r1');
   assert.equal(parseUsageEvent(JSON.stringify({ type: 'user', message: {} })), null);
   assert.equal(parseUsageEvent('not json "usage"'), null);

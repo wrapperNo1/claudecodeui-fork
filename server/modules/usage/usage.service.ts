@@ -18,7 +18,7 @@ const FALLBACK_RESET_UTC_HOUR = 16;
 export type UsageDayBucket = {
   startMs: number;
   endMs: number;
-  /** Cost-weighted token total that this slice contributed, in input-token equivalents. */
+  /** Number of Claude Code requests (assistant API responses) made inside this slice. */
   weight: number;
   /** Share of the weekly limit used inside this slice; null when the real utilization is unknown. */
   limitSharePct: number | null;
@@ -50,20 +50,6 @@ type SnapshotDependencies = {
   loadEvents: (windowStartMs: number) => Promise<UsageEvent[]>;
 };
 
-/** Weights one assistant `usage` block by relative API price so cache reads do not dominate the split. */
-function weightUsage(usage: Record<string, unknown>): number {
-  const read = (field: string): number => {
-    const value = usage[field];
-    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-  };
-  return (
-    read('input_tokens')
-    + 5 * read('output_tokens')
-    + 1.25 * read('cache_creation_input_tokens')
-    + 0.1 * read('cache_read_input_tokens')
-  );
-}
-
 /** Parses one transcript line into a usage event, or null when it carries no assistant usage. */
 export function parseUsageEvent(line: string): UsageEvent | null {
   // Cheap pre-filter: most transcript lines are not assistant turns with usage.
@@ -81,8 +67,9 @@ export function parseUsageEvent(line: string): UsageEvent | null {
     return null;
   }
   const timestampMs = Date.parse(entry.timestamp);
-  const weight = weightUsage(message.usage);
-  if (!Number.isFinite(timestampMs) || weight <= 0) {
+  // Each assistant API response is one request, matching the "share of your requests" chart on claude.ai.
+  const weight = 1;
+  if (!Number.isFinite(timestampMs)) {
     return null;
   }
   // Claude Code can write the same API response more than once (streaming, resume), so dedupe on ids.
