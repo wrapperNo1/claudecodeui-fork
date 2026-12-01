@@ -57,6 +57,8 @@ function tooltipLeftPct(days: WeeklyUsageDay[], index: number, usedPct: number):
   return Math.min(80, Math.max(20, Math.min(centre, usedPct)));
 }
 
+// Divs, not buttons: index.css forces "button:hover { background-color: inherit !important }" on touch devices,
+// which wipes out a button's background (the active highlight and the segment colors) after a tap.
 function GroupingToggle({
   grouping,
   onChange,
@@ -69,22 +71,29 @@ function GroupingToggle({
     { value: 'reset', label: '24h', title: 'Consumption per 24h block aligned with the weekly reset' },
   ];
   return (
-    <div role="group" aria-label="Group consumption by" className="flex h-5 shrink-0 overflow-hidden rounded-md border border-border text-[11px]">
+    <div role="radiogroup" aria-label="Group consumption by" className="flex h-5 shrink-0 overflow-hidden rounded-md border border-border text-[11px]">
       {options.map((option) => (
-        <button
+        <div
           key={option.value}
-          type="button"
+          role="radio"
+          tabIndex={0}
           title={option.title}
-          aria-pressed={grouping === option.value}
+          aria-checked={grouping === option.value}
           onClick={() => onChange(option.value)}
-          className={`h-full px-2 leading-none transition-colors ${
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              onChange(option.value);
+            }
+          }}
+          className={`flex h-full cursor-pointer items-center px-2 leading-none transition-colors ${
             grouping === option.value
               ? 'bg-primary text-primary-foreground'
               : 'bg-transparent text-muted-foreground hover:bg-muted'
           }`}
         >
           {option.label}
-        </button>
+        </div>
       ))}
     </div>
   );
@@ -156,14 +165,14 @@ function WeeklyUsageBar() {
                   return null;
                 }
                 return (
-                  <button
+                  <div
                     key={day.startMs}
-                    type="button"
+                    role="img"
                     aria-label={segmentText(day, grouping)}
                     onMouseEnter={() => setActiveIndex(index)}
                     onMouseLeave={() => setActiveIndex(null)}
                     onClick={() => setActiveIndex(activeIndex === index ? null : index)}
-                    className="flex h-full min-w-0 items-center justify-center overflow-hidden whitespace-nowrap border-r border-card/70 text-[10px] font-medium leading-none text-white last:border-r-0"
+                    className="flex h-full min-w-0 cursor-pointer items-center justify-center overflow-hidden whitespace-nowrap border-r border-card/70 text-[10px] font-medium leading-none text-white last:border-r-0"
                     style={{
                       // Widths are relative to the filled part so the segments always add up to the used share.
                       width: `${(share / usedPct) * 100}%`,
@@ -172,7 +181,7 @@ function WeeklyUsageBar() {
                   >
                     {/* Narrow slices would clip the number, so only label slices of at least 3% of the limit. */}
                     {share >= 3 ? formatPct(share) : null}
-                  </button>
+                  </div>
                 );
               })}
             </div>
