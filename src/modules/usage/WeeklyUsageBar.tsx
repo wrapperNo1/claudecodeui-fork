@@ -80,13 +80,15 @@ function GroupingToggle({
           title={option.title}
           aria-checked={grouping === option.value}
           onClick={() => onChange(option.value)}
+          // Inline cursor: the .cursor-pointer class is hit by the touch-device "hover: inherit !important" rule in index.css.
+          style={{ cursor: 'pointer' }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
               onChange(option.value);
             }
           }}
-          className={`flex h-full cursor-pointer items-center px-2 leading-none transition-colors ${
+          className={`flex h-full items-center px-2 leading-none transition-colors ${
             grouping === option.value
               ? 'bg-primary text-primary-foreground'
               : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -124,6 +126,8 @@ function WeeklyUsageBar() {
   const usedPct = snapshot.utilizationPct;
   const hasUsage = usedPct !== null;
   const remaining = formatRemaining(snapshot.windowEndMs - nowMs);
+  // When usage is ahead of the clock, show how long until elapsed time reaches the used share (assuming no more use).
+  const catchUpMs = hasUsage && usedPct > elapsedPct ? ((usedPct - elapsedPct) / 100) * windowMs : null;
   // Burning faster than time passes means the limit would run out before the reset.
   const aheadOfPace = hasUsage && usedPct > elapsedPct;
 
@@ -142,10 +146,18 @@ function WeeklyUsageBar() {
           <span className="text-muted-foreground" title="Share of the week between resets that has passed">
             {formatPct(elapsedPct)} elapsed
           </span>
-          <span className="hidden text-muted-foreground sm:inline">
-            resets {resetFormat.format(snapshot.windowEndMs)} · in {remaining}
-          </span>
-          <span className="text-muted-foreground sm:hidden">resets in {remaining}</span>
+          {catchUpMs !== null ? (
+            <span className="text-muted-foreground" title="Time until the elapsed share of the week reaches the used share, if you stop now">
+              elapsed catches up in {formatRemaining(catchUpMs)}
+            </span>
+          ) : (
+            <>
+              <span className="hidden text-muted-foreground sm:inline">
+                resets {resetFormat.format(snapshot.windowEndMs)} · in {remaining}
+              </span>
+              <span className="text-muted-foreground sm:hidden">resets in {remaining}</span>
+            </>
+          )}
         </div>
         {/* Desktop: the bar sits between the stats and the toggle; mobile: it wraps onto its own line. */}
         <div className="relative order-3 w-full sm:order-2 sm:w-auto sm:min-w-0 sm:flex-1">
@@ -172,11 +184,12 @@ function WeeklyUsageBar() {
                     onMouseEnter={() => setActiveIndex(index)}
                     onMouseLeave={() => setActiveIndex(null)}
                     onClick={() => setActiveIndex(activeIndex === index ? null : index)}
-                    className="flex h-full min-w-0 cursor-pointer items-center justify-center overflow-hidden whitespace-nowrap border-r border-card/70 text-[10px] font-medium leading-none text-white last:border-r-0"
+                    className="flex h-full min-w-0 items-center justify-center overflow-hidden whitespace-nowrap border-r border-card/70 text-[10px] font-medium leading-none text-white last:border-r-0"
                     style={{
                       // Widths are relative to the filled part so the segments always add up to the used share.
                       width: `${(share / usedPct) * 100}%`,
                       backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length],
+                      cursor: 'pointer',
                     }}
                   >
                     {/* Narrow slices would clip the number, so only label slices of at least 3% of the limit. */}
