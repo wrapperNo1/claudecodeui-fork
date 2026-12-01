@@ -149,18 +149,18 @@ function WeeklyUsageBar() {
           {catchUpMs !== null ? (
             <>
               <span className="text-amber-500" title="Time until the elapsed share of the week reaches the used share, if you stop now">
-                pace in {formatRemaining(catchUpMs)}
+                catch-up {formatRemaining(catchUpMs)}
               </span>
               <span className="text-muted-foreground" title={`Weekly reset: ${resetFormat.format(snapshot.windowEndMs)}`}>
-                in {remaining}
+                ({remaining} left)
               </span>
             </>
           ) : (
             <>
               <span className="hidden text-muted-foreground sm:inline">
-                resets {resetFormat.format(snapshot.windowEndMs)} · in {remaining}
+                resets {resetFormat.format(snapshot.windowEndMs)} · ({remaining} left)
               </span>
-              <span className="text-muted-foreground sm:hidden">resets in {remaining}</span>
+              <span className="text-muted-foreground sm:hidden">({remaining} left)</span>
             </>
           )}
         </div>
