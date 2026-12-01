@@ -69,7 +69,7 @@ function GroupingToggle({
     { value: 'reset', label: '24h', title: 'Consumption per 24h block aligned with the weekly reset' },
   ];
   return (
-    <div role="group" aria-label="Group consumption by" className="flex shrink-0 overflow-hidden rounded-md border border-border text-[11px]">
+    <div role="group" aria-label="Group consumption by" className="flex h-5 shrink-0 overflow-hidden rounded-md border border-border text-[11px]">
       {options.map((option) => (
         <button
           key={option.value}
@@ -77,7 +77,7 @@ function GroupingToggle({
           title={option.title}
           aria-pressed={grouping === option.value}
           onClick={() => onChange(option.value)}
-          className={`px-2 py-0.5 transition-colors ${
+          className={`h-full px-2 leading-none transition-colors ${
             grouping === option.value
               ? 'bg-primary text-primary-foreground'
               : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -120,7 +120,7 @@ function WeeklyUsageBar() {
 
   return (
     <div
-      className="shrink-0 border-b border-border bg-card px-3 pb-1.5 pt-1 sm:px-4"
+      className="shrink-0 border-b border-border bg-card px-3 pb-1 pt-1 sm:px-4"
       style={{ paddingTop: 'max(0.25rem, env(safe-area-inset-top))' }}
       data-testid="weekly-usage-bar"
     >
@@ -141,7 +141,7 @@ function WeeklyUsageBar() {
         {/* Desktop: the bar sits between the stats and the toggle; mobile: it wraps onto its own line. */}
         <div className="relative order-3 w-full sm:order-2 sm:w-auto sm:min-w-0 sm:flex-1">
         <div
-          className="relative h-4 overflow-hidden rounded-full bg-muted"
+          className="relative h-3.5 overflow-hidden rounded-full bg-muted"
           role="progressbar"
           aria-label="Weekly usage"
           aria-valuemin={0}
@@ -183,8 +183,8 @@ function WeeklyUsageBar() {
             title={`${formatPct(elapsedPct)} of the week has passed`}
           />
         </div>
-          <div className="relative mt-0.5 h-1 rounded-full bg-muted/60" aria-hidden="true">
-          <div className="absolute inset-y-0 left-0 rounded-full bg-muted-foreground/40" style={{ width: `${elapsedPct}%` }} />
+          <div className="relative mt-0.5 h-1 rounded-full bg-muted/[0.67]" aria-hidden="true">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-muted-foreground/[0.47]" style={{ width: `${elapsedPct}%` }} />
           {days.slice(1).map((day) => (
             <div
               key={day.startMs}
