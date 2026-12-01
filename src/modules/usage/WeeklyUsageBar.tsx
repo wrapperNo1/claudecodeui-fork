@@ -3,10 +3,17 @@ import { memo, useMemo } from 'react';
 import { useWeeklyUsage } from '@/modules/usage/hooks/useWeeklyUsage';
 import type { WeeklyUsageDay, WeeklyUsageGrouping } from '@/shared/types';
 
-// Alternating tones keep neighbouring days distinguishable in light and dark themes.
+// Deliberately outside the app theme: seven-plus muted rainbow hues so adjacent days stay easy to tell apart
+// in both light and dark mode. The eighth colour only appears for the calendar view, where Friday is split in two.
 const SEGMENT_COLORS = [
-  'hsl(var(--primary))',
-  'hsl(var(--primary) / 0.55)',
+  '#d0605c', // red
+  '#d98a45', // orange
+  '#c9ac3f', // yellow
+  '#5fa862', // green
+  '#3fa3ad', // cyan
+  '#4f82d1', // blue
+  '#8c68cc', // violet
+  '#c8609f', // magenta
 ];
 
 const dayLabelFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
@@ -100,8 +107,8 @@ function WeeklyUsageBar() {
       style={{ paddingTop: 'max(0.25rem, env(safe-area-inset-top))' }}
       data-testid="weekly-usage-bar"
     >
-      <div className="flex items-center justify-between gap-2 text-[11px] leading-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-5 sm:flex-nowrap">
+        <div className="order-1 flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 sm:flex-nowrap sm:whitespace-nowrap">
           <span className="font-medium text-foreground">Weekly</span>
           <span className={aheadOfPace ? 'font-medium text-amber-500' : 'text-foreground'} title="Share of the weekly limit used">
             {hasUsage ? `${formatPct(usedPct)} used` : 'usage n/a'}
@@ -114,59 +121,63 @@ function WeeklyUsageBar() {
           </span>
           <span className="text-muted-foreground sm:hidden">resets in {remaining}</span>
         </div>
-        <GroupingToggle grouping={grouping} onChange={setGrouping} />
-      </div>
-
-      <div
-        className="relative mt-1 h-3 overflow-hidden rounded-full bg-muted"
-        role="progressbar"
-        aria-label="Weekly usage"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={hasUsage ? Math.round(usedPct) : undefined}
-      >
-        {hasUsage && (
-          <div className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, usedPct)}%` }}>
-            {days.map((day, index) => {
-              const share = day.limitSharePct ?? 0;
-              if (share <= 0) {
-                return null;
-              }
-              return (
-                <div
-                  key={day.startMs}
-                  className="h-full border-r border-card/70 last:border-r-0"
-                  style={{
-                    // Widths are relative to the filled part so the segments always add up to the used share.
-                    width: `${(share / usedPct) * 100}%`,
-                    backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length],
-                  }}
-                  title={`${dayLabel(day, grouping)}: ${formatPct(share)} of the weekly limit`}
-                />
-              );
-            })}
-          </div>
-        )}
+        {/* Desktop: the bar sits between the stats and the toggle; mobile: it wraps onto its own line. */}
+        <div className="order-3 w-full sm:order-2 sm:w-auto sm:min-w-0 sm:max-w-lg sm:flex-1">
         <div
-          className="absolute inset-y-0 w-0.5 bg-foreground/80"
-          style={{ left: `calc(${elapsedPct}% - 1px)` }}
-          title={`${formatPct(elapsedPct)} of the week has passed`}
-        />
+          className="relative h-3 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-label="Weekly usage"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={hasUsage ? Math.round(usedPct) : undefined}
+        >
+          {hasUsage && (
+            <div className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, usedPct)}%` }}>
+              {days.map((day, index) => {
+                const share = day.limitSharePct ?? 0;
+                if (share <= 0) {
+                  return null;
+                }
+                return (
+                  <div
+                    key={day.startMs}
+                    className="h-full border-r border-card/70 last:border-r-0"
+                    style={{
+                      // Widths are relative to the filled part so the segments always add up to the used share.
+                      width: `${(share / usedPct) * 100}%`,
+                      backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length],
+                    }}
+                    title={`${dayLabel(day, grouping)}: ${formatPct(share)} of the weekly limit`}
+                  />
+                );
+              })}
+            </div>
+          )}
+          <div
+            className="absolute inset-y-0 w-0.5 bg-foreground/80"
+            style={{ left: `calc(${elapsedPct}% - 1px)` }}
+            title={`${formatPct(elapsedPct)} of the week has passed`}
+          />
+        </div>
+          <div className="relative mt-0.5 h-1 rounded-full bg-muted/60" aria-hidden="true">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-muted-foreground/40" style={{ width: `${elapsedPct}%` }} />
+          {days.slice(1).map((day) => (
+            <div
+              key={day.startMs}
+              className="absolute inset-y-0 w-px bg-border"
+              style={{ left: `${((day.startMs - snapshot.windowStartMs) / windowMs) * 100}%` }}
+            />
+          ))}
+        </div>
+        </div>
+        <div className="order-2 ml-auto sm:order-3">
+          <GroupingToggle grouping={grouping} onChange={setGrouping} />
+        </div>
       </div>
 
-      <div className="relative mt-0.5 h-1 rounded-full bg-muted/60" aria-hidden="true">
-        <div className="absolute inset-y-0 left-0 rounded-full bg-muted-foreground/40" style={{ width: `${elapsedPct}%` }} />
-        {days.slice(1).map((day) => (
-          <div
-            key={day.startMs}
-            className="absolute inset-y-0 w-px bg-border"
-            style={{ left: `${((day.startMs - snapshot.windowStartMs) / windowMs) * 100}%` }}
-          />
-        ))}
-      </div>
 
       {hasUsage && (
-        <ul className="mt-1 flex gap-x-3 gap-y-0.5 overflow-x-auto whitespace-nowrap pb-0.5 text-[10px] text-muted-foreground sm:flex-wrap sm:overflow-visible">
+        <ul className="mt-1 flex gap-x-3 gap-y-0.5 overflow-x-auto whitespace-nowrap pb-0.5 text-[10px] text-muted-foreground sm:flex-wrap sm:justify-end sm:overflow-visible">
           {days.map((day, index) => (
             <li key={day.startMs} className="flex shrink-0 items-center gap-1">
               <span
