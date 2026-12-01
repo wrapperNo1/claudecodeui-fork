@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { useWeeklyUsage } from '@/modules/usage/hooks/useWeeklyUsage';
 import type { WeeklyUsageDay, WeeklyUsageGrouping } from '@/shared/types';
@@ -43,6 +43,20 @@ function dayLabel(day: WeeklyUsageDay, grouping: WeeklyUsageGrouping): string {
   return grouping === 'reset' ? `${weekday} ${hourFormat.format(day.startMs)}` : weekday;
 }
 
+/** Full tooltip text for one segment. */
+function segmentText(day: WeeklyUsageDay, grouping: WeeklyUsageGrouping): string {
+  const end = new Date(day.endMs);
+  const range = grouping === 'reset' ? ` (to ${dayLabelFormat.format(end)} ${hourFormat.format(end)})` : '';
+  return `${dayLabel(day, grouping)}${range}: ${formatPct(day.limitSharePct ?? 0)} of the weekly limit · ${day.weight.toLocaleString()} requests`;
+}
+
+/** Horizontal centre of a segment as a percentage of the full bar, clamped so the tooltip stays on screen. */
+function tooltipLeftPct(days: WeeklyUsageDay[], index: number, usedPct: number): number {
+  const before = days.slice(0, index).reduce((sum, day) => sum + (day.limitSharePct ?? 0), 0);
+  const centre = before + (days[index].limitSharePct ?? 0) / 2;
+  return Math.min(80, Math.max(20, Math.min(centre, usedPct)));
+}
+
 function GroupingToggle({
   grouping,
   onChange,
@@ -79,6 +93,9 @@ function GroupingToggle({
 /** Rendered by ProjectWorkspaceShell as the always-visible weekly Claude usage bar at the top of the page. */
 function WeeklyUsageBar() {
   const { snapshot, hasError, grouping, setGrouping, nowMs } = useWeeklyUsage();
+
+  // Segment whose full text is shown in the tooltip (hover on desktop, tap on touch screens).
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   const days = useMemo(
     () => (snapshot ? (grouping === 'reset' ? snapshot.rollingDays : snapshot.calendarDays) : []),
@@ -122,9 +139,9 @@ function WeeklyUsageBar() {
           <span className="text-muted-foreground sm:hidden">resets in {remaining}</span>
         </div>
         {/* Desktop: the bar sits between the stats and the toggle; mobile: it wraps onto its own line. */}
-        <div className="order-3 w-full sm:order-2 sm:w-auto sm:min-w-0 sm:max-w-lg sm:flex-1">
+        <div className="relative order-3 w-full sm:order-2 sm:w-auto sm:min-w-0 sm:flex-1">
         <div
-          className="relative h-3 overflow-hidden rounded-full bg-muted"
+          className="relative h-4 overflow-hidden rounded-full bg-muted"
           role="progressbar"
           aria-label="Weekly usage"
           aria-valuemin={0}
@@ -139,16 +156,23 @@ function WeeklyUsageBar() {
                   return null;
                 }
                 return (
-                  <div
+                  <button
                     key={day.startMs}
-                    className="h-full border-r border-card/70 last:border-r-0"
+                    type="button"
+                    aria-label={segmentText(day, grouping)}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onMouseLeave={() => setActiveIndex(null)}
+                    onClick={() => setActiveIndex(activeIndex === index ? null : index)}
+                    className="flex h-full min-w-0 items-center justify-center overflow-hidden whitespace-nowrap border-r border-card/70 text-[10px] font-medium leading-none text-white last:border-r-0"
                     style={{
                       // Widths are relative to the filled part so the segments always add up to the used share.
                       width: `${(share / usedPct) * 100}%`,
                       backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length],
                     }}
-                    title={`${dayLabel(day, grouping)}: ${formatPct(share)} of the weekly limit`}
-                  />
+                  >
+                    {/* Narrow slices would clip the number, so only label slices of at least 3% of the limit. */}
+                    {share >= 3 ? formatPct(share) : null}
+                  </button>
                 );
               })}
             </div>
@@ -169,26 +193,20 @@ function WeeklyUsageBar() {
             />
           ))}
         </div>
+          {activeIndex !== null && days[activeIndex] && hasUsage && (
+            <div
+              role="tooltip"
+              className="pointer-events-none absolute top-full z-50 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-[11px] text-popover-foreground shadow-md"
+              style={{ left: `${tooltipLeftPct(days, activeIndex, usedPct)}%` }}
+            >
+              {segmentText(days[activeIndex], grouping)}
+            </div>
+          )}
         </div>
-        <div className="order-2 ml-auto sm:order-3">
+        <div className="order-2 ml-auto sm:order-3 sm:ml-0">
           <GroupingToggle grouping={grouping} onChange={setGrouping} />
         </div>
       </div>
-
-
-      {hasUsage && (
-        <ul className="mt-1 flex gap-x-3 gap-y-0.5 overflow-x-auto whitespace-nowrap pb-0.5 text-[10px] text-muted-foreground sm:flex-wrap sm:justify-end sm:overflow-visible">
-          {days.map((day, index) => (
-            <li key={day.startMs} className="flex shrink-0 items-center gap-1">
-              <span
-                className="inline-block h-2 w-2 rounded-sm"
-                style={{ backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length] }}
-              />
-              {dayLabel(day, grouping)} {formatPct(day.limitSharePct ?? 0)}
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }
