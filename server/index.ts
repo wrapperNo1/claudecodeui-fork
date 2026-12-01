@@ -31,6 +31,7 @@ import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
 import { createSystemModule } from './modules/system/index.js';
+import { createUsageModule } from './modules/usage/index.js';
 import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
@@ -191,6 +192,9 @@ app.use('/api/commands', authenticateToken, parseAuthenticatedBody, commandsRout
 app.use('/api/settings', authenticateToken, parseAuthenticatedBody, settingsRoutes);
 
 app.use('/api/system', authenticateToken, parseAuthenticatedBody, systemRoutes);
+
+// Weekly Claude usage snapshot for the always-visible usage bar (protected)
+app.use('/api/usage', authenticateToken, parseAuthenticatedBody, createUsageModule());
 
 app.use('/api/notifications', authenticateToken, parseAuthenticatedBody, notificationRoutes);
 

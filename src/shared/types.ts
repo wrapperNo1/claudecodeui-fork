@@ -2028,3 +2028,28 @@ type TaskStatus =
 
 /** A TaskMaster task's priority; high, medium and low are the known values and the string fallback tolerates anything else TaskMaster emits. */
 type TaskPriority = 'high' | 'medium' | 'low' | string;
+
+//----------------- WEEKLY USAGE BAR ------------
+
+/** One slice of the weekly usage window (a calendar day or a 24h block aligned to the reset); `limitSharePct` is its share of the weekly limit, or null when the account figure is unavailable. */
+export type WeeklyUsageDay = {
+  startMs: number;
+  endMs: number;
+  weight: number;
+  limitSharePct: number | null;
+};
+
+/** Response of GET /api/usage/weekly: the reset window, elapsed time, consumed share of the limit, and both per-day splits the bar can toggle between. */
+export type WeeklyUsageSnapshot = {
+  source: 'anthropic' | 'estimate';
+  windowStartMs: number;
+  windowEndMs: number;
+  nowMs: number;
+  elapsedPct: number;
+  utilizationPct: number | null;
+  calendarDays: WeeklyUsageDay[];
+  rollingDays: WeeklyUsageDay[];
+};
+
+/** How the weekly usage bar slices consumption: by calendar day or by 24h blocks aligned with the weekly reset. */
+export type WeeklyUsageGrouping = 'calendar' | 'reset';

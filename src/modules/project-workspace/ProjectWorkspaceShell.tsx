@@ -6,8 +6,9 @@ import ProjectCommandPalette from '@/modules/project-workspace/ProjectCommandPal
 import ProjectMainRegion from '@/modules/project-workspace/ProjectMainRegion';
 import ProjectQuickSettingsRegion from '@/modules/project-workspace/ProjectQuickSettingsRegion';
 import ProjectSidebarRegion from '@/modules/project-workspace/ProjectSidebarRegion';
+import { WeeklyUsageBar } from '@/modules/usage';
 
-/** Rendered by ProjectWorkspaceRoute to lay out the workspace sidebar, main region and global overlays. */
+/** Rendered by ProjectWorkspaceRoute to lay out the weekly usage bar, workspace sidebar, main region and global overlays. */
 function ProjectWorkspaceShell({
   isMobile,
   ws,
@@ -16,24 +17,27 @@ function ProjectWorkspaceShell({
 }: ProjectWorkspaceShellProps) {
   return (
     <div
-      className="fixed inset-0 flex bg-background"
+      className="fixed inset-0 flex flex-col bg-background"
       style={{ bottom: 'var(--keyboard-height, 0px)' }}
     >
-      <ProjectEffects navigate={navigate} />
-      <ProjectSidebarRegion isMobile={isMobile} />
+      <WeeklyUsageBar />
+      <div className="flex min-h-0 flex-1">
+        <ProjectEffects navigate={navigate} />
+        <ProjectSidebarRegion isMobile={isMobile} />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <ProjectMainRegion
-          isMobile={isMobile}
-          ws={ws}
-          sendMessage={sendMessage}
-          navigate={navigate}
-        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <ProjectMainRegion
+            isMobile={isMobile}
+            ws={ws}
+            sendMessage={sendMessage}
+            navigate={navigate}
+          />
+        </div>
+
+        <ProjectCommandPalette />
+        {/* Last flex child on purpose: when pinned it docks to the right of the main region. */}
+        <ProjectQuickSettingsRegion />
       </div>
-
-      <ProjectCommandPalette />
-      {/* Last flex child on purpose: when pinned it docks to the right of the main region. */}
-      <ProjectQuickSettingsRegion />
     </div>
   );
 }
