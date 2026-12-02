@@ -1,12 +1,17 @@
 import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const USAGE_CACHE_TTL_MS = 60_000;
-const USAGE_STALE_LIMIT_MS = 15 * 60_000;
+// The account endpoint rate-limits quickly (HTTP 429 with a ~5 min retry-after), so successful readings are cached
+// for 3 minutes and the last good reading is kept (and persisted) to bridge failures and restarts.
+const USAGE_CACHE_TTL_MS = 3 * 60_000;
+const USAGE_MIN_BACKOFF_MS = 5 * 60_000;
+const USAGE_FAILURE_RETRY_MS = 60_000;
+const USAGE_CACHE_FILE = path.join(os.homedir(), '.cloudcli', 'weekly-usage-cache.json');
 const USAGE_ENDPOINT = 'https://api.anthropic.com/api/oauth/usage';
 
 // Fallback reset used only when Anthropic's usage endpoint is unreachable:
@@ -232,49 +237,74 @@ function createTranscriptEventLoader(claudeHome: string): (windowStartMs: number
 
 /** Reads the weekly utilization from Anthropic's account usage endpoint using Claude Code's own OAuth login. */
 function createAccountUsageFetcher(claudeHome: string, now: () => number): () => Promise<AccountUsage | null> {
-  let cached: { value: AccountUsage | null; atMs: number } | null = null;
-  let inFlight: Promise<AccountUsage | null> | null = null;
+  let lastGood: AccountUsage | null = null;
+  let lastGoodAtMs = 0;
+  let nextAttemptAtMs = 0;
+  let inFlight: Promise<void> | null = null;
+  let restored = false;
 
-  const request = async (): Promise<AccountUsage | null> => {
+  const request = async (): Promise<void> => {
     try {
       const credentials = JSON.parse(await readFile(path.join(claudeHome, '.credentials.json'), 'utf8'));
       const accessToken = credentials?.claudeAiOauth?.accessToken;
       if (typeof accessToken !== 'string' || !accessToken) {
-        return null;
+        nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+        return;
       }
       const response = await fetch(USAGE_ENDPOINT, {
         headers: { Authorization: `Bearer ${accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' },
         signal: AbortSignal.timeout(8000),
       });
+      if (response.status === 429) {
+        const retryAfterMs = Number(response.headers.get('retry-after')) * 1000;
+        nextAttemptAtMs = now() + Math.max(USAGE_MIN_BACKOFF_MS, Number.isFinite(retryAfterMs) ? retryAfterMs : 0);
+        return;
+      }
       if (!response.ok) {
-        return null;
+        nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+        return;
       }
       const sevenDay = ((await response.json()) as { seven_day?: any })?.seven_day;
       const resetsAtMs = Date.parse(sevenDay?.resets_at);
       if (typeof sevenDay?.utilization !== 'number' || !Number.isFinite(resetsAtMs)) {
-        return null;
+        nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+        return;
       }
-      return { utilizationPct: sevenDay.utilization, resetsAtMs };
+      // Prefer the precise figure when present; the integer one is rounded (64.3 is reported as 65).
+      const precise = typeof sevenDay.utilization_precise === 'number' ? sevenDay.utilization_precise : sevenDay.utilization;
+      lastGood = { utilizationPct: precise, resetsAtMs };
+      lastGoodAtMs = now();
+      nextAttemptAtMs = 0;
+      await mkdir(path.dirname(USAGE_CACHE_FILE), { recursive: true });
+      await writeFile(USAGE_CACHE_FILE, JSON.stringify({ ...lastGood, savedAtMs: lastGoodAtMs }));
     } catch {
-      return null;
+      nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
     }
   };
 
   return async () => {
     const nowMs = now();
-    if (cached && nowMs - cached.atMs < USAGE_CACHE_TTL_MS) {
-      return cached.value;
+    if (!restored) {
+      restored = true;
+      try {
+        const saved = JSON.parse(await readFile(USAGE_CACHE_FILE, 'utf8'));
+        if (typeof saved.utilizationPct === 'number' && typeof saved.resetsAtMs === 'number') {
+          lastGood = { utilizationPct: saved.utilizationPct, resetsAtMs: saved.resetsAtMs };
+          lastGoodAtMs = Number(saved.savedAtMs) || 0;
+        }
+      } catch {
+        // No saved reading yet.
+      }
     }
-    inFlight ??= request().finally(() => {
-      inFlight = null;
-    });
-    const value = await inFlight;
-    // A transient failure keeps the last good figure for a while instead of flapping to "estimate".
-    if (value === null && cached?.value && nowMs - cached.atMs < USAGE_STALE_LIMIT_MS) {
-      return cached.value;
+    const fresh = lastGood !== null && nowMs - lastGoodAtMs < USAGE_CACHE_TTL_MS;
+    if (!fresh && nowMs >= nextAttemptAtMs) {
+      inFlight ??= request().finally(() => {
+        inFlight = null;
+      });
+      await inFlight;
     }
-    cached = { value, atMs: nowMs };
-    return value;
+    // A reading from a past week is useless once its reset has passed.
+    return lastGood && lastGood.resetsAtMs > nowMs ? lastGood : null;
   };
 }
 
