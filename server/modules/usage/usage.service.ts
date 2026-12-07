@@ -14,11 +14,6 @@ const USAGE_FAILURE_RETRY_MS = 60_000;
 const USAGE_CACHE_FILE = path.join(os.homedir(), '.cloudcli', 'weekly-usage-cache.json');
 const USAGE_ENDPOINT = 'https://api.anthropic.com/api/oauth/usage';
 
-// Fallback reset used only when Anthropic's usage endpoint is unreachable:
-// Friday 19:00 at UTC+3 (16:00 UTC). Day 5 = Friday.
-const FALLBACK_RESET_UTC_DAY = 5;
-const FALLBACK_RESET_UTC_HOUR = 16;
-
 /** One slice of the weekly window (a calendar day or a 24h block aligned to the reset time). */
 export type UsageDayBucket = {
   startMs: number;
@@ -52,6 +47,8 @@ type AccountUsage = { utilizationPct: number; resetsAtMs: number };
 type SnapshotDependencies = {
   now: () => number;
   fetchAccountUsage: () => Promise<AccountUsage | null>;
+  /** Reset time of the most recent reading, used to project later weekly windows when the account endpoint is unreachable. */
+  getResetAnchorMs: () => number | null;
   loadEvents: (windowStartMs: number) => Promise<UsageEvent[]>;
 };
 
@@ -82,21 +79,15 @@ export function parseUsageEvent(line: string): UsageEvent | null {
   return { timestampMs, weight, key: key === ':' ? `${entry.uuid ?? timestampMs}` : key };
 }
 
-/** Next weekly reset (Friday 19:00 UTC+3) strictly after `nowMs`, used only when the account endpoint fails. */
-export function computeFallbackResetMs(nowMs: number): number {
-  const now = new Date(nowMs);
-  const todayAtResetHour = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate(),
-    FALLBACK_RESET_UTC_HOUR,
-  );
-  const daysAhead = (FALLBACK_RESET_UTC_DAY - now.getUTCDay() + 7) % 7;
-  let reset = todayAtResetHour + daysAhead * DAY_MS;
-  if (reset <= nowMs) {
-    reset += WEEK_MS;
+/**
+ * Projects the weekly reset that follows `nowMs` from any earlier known reset time (resets repeat every 7 days).
+ * Used only when the account endpoint is unreachable and a previous reading exists.
+ */
+export function projectResetFromAnchor(anchorMs: number, nowMs: number): number {
+  if (anchorMs > nowMs) {
+    return anchorMs;
   }
-  return reset;
+  return anchorMs + Math.ceil((nowMs - anchorMs + 1) / WEEK_MS) * WEEK_MS;
 }
 
 /** Splits [startMs, endMs) at local midnights; the first and last slice are usually partial. */
@@ -147,7 +138,12 @@ export function buildBuckets(
 export async function buildWeeklyUsageSnapshot(dependencies: SnapshotDependencies): Promise<WeeklyUsageSnapshot> {
   const nowMs = dependencies.now();
   const account = await dependencies.fetchAccountUsage();
-  const windowEndMs = account ? Math.round(account.resetsAtMs / 60_000) * 60_000 : computeFallbackResetMs(nowMs);
+  const anchorMs = account ? account.resetsAtMs : dependencies.getResetAnchorMs();
+  if (anchorMs === null) {
+    // Never had a reading, so the weekly window is unknown; the route reports this as an error.
+    throw new Error('Weekly usage window is unknown: the account usage endpoint has not been reachable yet.');
+  }
+  const windowEndMs = Math.round((account ? anchorMs : projectResetFromAnchor(anchorMs, nowMs)) / 60_000) * 60_000;
   const windowStartMs = windowEndMs - WEEK_MS;
   const utilizationPct = account ? account.utilizationPct : null;
 
@@ -236,7 +232,10 @@ function createTranscriptEventLoader(claudeHome: string): (windowStartMs: number
 }
 
 /** Reads the weekly utilization from Anthropic's account usage endpoint using Claude Code's own OAuth login. */
-function createAccountUsageFetcher(claudeHome: string, now: () => number): () => Promise<AccountUsage | null> {
+function createAccountUsageFetcher(
+  claudeHome: string,
+  now: () => number,
+): { fetchAccountUsage: () => Promise<AccountUsage | null>; getResetAnchorMs: () => number | null } {
   let lastGood: AccountUsage | null = null;
   let lastGoodAtMs = 0;
   let nextAttemptAtMs = 0;
@@ -282,7 +281,7 @@ function createAccountUsageFetcher(claudeHome: string, now: () => number): () =>
     }
   };
 
-  return async () => {
+  const fetchAccountUsage = async () => {
     const nowMs = now();
     if (!restored) {
       restored = true;
@@ -306,14 +305,17 @@ function createAccountUsageFetcher(claudeHome: string, now: () => number): () =>
     // A reading from a past week is useless once its reset has passed.
     return lastGood && lastGood.resetsAtMs > nowMs ? lastGood : null;
   };
+
+  return { fetchAccountUsage, getResetAnchorMs: () => lastGood?.resetsAtMs ?? null };
 }
 
 /** Creates the weekly usage service wired to the real clock, credentials file and transcript directory. */
 export function createWeeklyUsageService(claudeHome: string) {
   const now = () => Date.now();
+  const account = createAccountUsageFetcher(claudeHome, now);
   const dependencies: SnapshotDependencies = {
     now,
-    fetchAccountUsage: createAccountUsageFetcher(claudeHome, now),
+    ...account,
     loadEvents: createTranscriptEventLoader(claudeHome),
   };
   return { getSnapshot: () => buildWeeklyUsageSnapshot(dependencies) };

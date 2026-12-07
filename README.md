@@ -1,3 +1,5 @@
+> **Fork notice:** unofficial fork of [siteboon/claudecodeui](https://github.com/siteboon/claudecodeui) with a weekly Claude Code usage bar. See [FORK.md](FORK.md). Everything else is upstream.
+
 <div align="center">
  <img src="public/logo.svg" alt="CloudCLI UI" width="64" height="64">
  <h1>Cloud CLI (aka Claude Code UI)</h1>

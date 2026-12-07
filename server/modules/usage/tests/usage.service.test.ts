@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import {
   buildWeeklyUsageSnapshot,
-  computeFallbackResetMs,
   parseUsageEvent,
+  projectResetFromAnchor,
   splitByCalendarDay,
   splitByRollingDay,
 } from '../usage.service.js';
@@ -26,11 +26,11 @@ test('parseUsageEvent counts one request per assistant usage line and ignores ot
   assert.equal(parseUsageEvent('not json "usage"'), null);
 });
 
-test('fallback reset is the next Friday 19:00 at UTC+3', () => {
-  // Tuesday 2026-12-01 12:00 UTC -> Friday 2026-12-04 16:00 UTC
-  assert.equal(computeFallbackResetMs(Date.UTC(2026, 11, 1, 12)), Date.UTC(2026, 11, 4, 16));
-  // Just after this Friday's reset -> the following Friday
-  assert.equal(computeFallbackResetMs(Date.UTC(2026, 11, 4, 16, 1)), Date.UTC(2026, 11, 11, 16));
+test('projectResetFromAnchor repeats the last known reset every 7 days', () => {
+  const anchor = Date.UTC(2026, 11, 4, 16);
+  assert.equal(projectResetFromAnchor(anchor, anchor - 1), anchor);
+  assert.equal(projectResetFromAnchor(anchor, anchor), anchor + 7 * DAY);
+  assert.equal(projectResetFromAnchor(anchor, anchor + 20 * DAY), anchor + 21 * DAY);
 });
 
 test('rolling split gives seven 24h blocks', () => {
@@ -56,6 +56,7 @@ test('snapshot distributes utilization by weight and dedupes events', async () =
   const snapshot = await buildWeeklyUsageSnapshot({
     now: () => windowStart + 3.5 * DAY,
     fetchAccountUsage: async () => ({ utilizationPct: 40, resetsAtMs: windowEnd }),
+    getResetAnchorMs: () => windowEnd,
     loadEvents: async () => [
       { timestampMs: windowStart + HOUR, weight: 100, key: 'a' },
       { timestampMs: windowStart + HOUR, weight: 100, key: 'a' },
@@ -72,13 +73,28 @@ test('snapshot distributes utilization by weight and dedupes events', async () =
   assert.ok(Math.abs(total - 40) < 1e-9);
 });
 
-test('snapshot without account data reports an estimate with no limit shares', async () => {
+test('snapshot without account data projects the window from the last reset and has no limit shares', async () => {
+  const lastReset = Date.UTC(2026, 11, 4, 16);
   const snapshot = await buildWeeklyUsageSnapshot({
-    now: () => Date.UTC(2026, 11, 1, 12),
+    now: () => lastReset + 2 * DAY,
     fetchAccountUsage: async () => null,
+    getResetAnchorMs: () => lastReset,
     loadEvents: async () => [],
   });
   assert.equal(snapshot.source, 'estimate');
+  assert.equal(snapshot.windowEndMs, lastReset + 7 * DAY);
   assert.equal(snapshot.utilizationPct, null);
   assert.equal(snapshot.rollingDays[0].limitSharePct, null);
+});
+
+test('snapshot fails when the window has never been known', async () => {
+  await assert.rejects(
+    buildWeeklyUsageSnapshot({
+      now: () => Date.UTC(2026, 11, 1),
+      fetchAccountUsage: async () => null,
+      getResetAnchorMs: () => null,
+      loadEvents: async () => [],
+    }),
+    /window is unknown/,
+  );
 });
