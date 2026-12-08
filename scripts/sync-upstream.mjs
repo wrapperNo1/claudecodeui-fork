@@ -66,7 +66,8 @@ function installAndBuild() {
 
 function pushOrigin() {
   try {
-    run('git push origin main');
+    // Never block on a credential prompt (the server has no terminal): fail fast and report instead.
+    run('git push origin main', { env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } });
   } catch {
     log('Push to origin failed; the update is applied locally. Push main manually to back it up.');
   }
