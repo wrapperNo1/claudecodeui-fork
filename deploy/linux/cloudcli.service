@@ -1,0 +1,23 @@
+# systemd user unit. Install:
+#   mkdir -p ~/.config/systemd/user && cp deploy/linux/cloudcli.service ~/.config/systemd/user/
+#   (edit ExecStart to the absolute path of this checkout)
+#   systemctl --user daemon-reload && systemctl --user enable --now cloudcli
+#   loginctl enable-linger "$USER"        # keep it running without an open login session
+[Unit]
+Description=CloudCLI (private fork)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/path/to/claudecodeui-fork/deploy/linux/cloudcli-supervisor.sh
+# The supervisor script restarts the server itself (and waits while an update runs), so systemd only
+# needs to bring the supervisor back if that dies.
+Restart=on-failure
+RestartSec=10
+# Stop the whole group so the server does not outlive the supervisor.
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

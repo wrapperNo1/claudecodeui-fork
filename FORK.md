@@ -29,7 +29,24 @@ node scripts/sync-upstream.mjs   # fetch upstream, merge into main, reinstall if
 It aborts without changes on a merge conflict. The in-app **Update** button runs the same script.
 
 - Dependencies unchanged: rebuilds in place; restart the server afterwards.
-- Dependencies changed (`package-lock.json` differs from `node_modules`): `npm ci` cannot run beside a live server, so a detached helper stops the server, reinstalls, rebuilds (rolling back to the pre-merge commit on failure), pushes and releases `~/.cloudcli/update.lock`. A supervisor must restart the server: the Windows wrapper `start-cloudcli.ps1` waits on that lock; on Linux set `CLOUDCLI_START_COMMAND` (e.g. `systemctl --user start cloudcli`) and have systemd use `Restart=no` while updating or a wrapper that honours the lock. Log: `~/.cloudcli/update.log`.
+- Dependencies changed (`package-lock.json` differs from `node_modules`): `npm ci` cannot run beside a live server, so a detached helper stops the server, reinstalls, rebuilds (rolling back to the pre-merge commit on failure), pushes and releases `~/.cloudcli/update.lock`. A supervisor must restart the server and wait while that lock exists: `start-cloudcli.ps1` on Windows, `deploy/linux/cloudcli-supervisor.sh` on Linux. Log: `~/.cloudcli/update.log`. Optionally set `CLOUDCLI_START_COMMAND` to run a command once the update finishes.
 - `--inline` runs everything in the current process (use it from a terminal with the server stopped).
 
 To use this fork instead of the npm package: clone it, `npm ci && npm run build`, then `npm link` so the `cloudcli` command points here.
+
+## Running on Linux
+
+Nothing in the fork is Windows-specific; only the supervisor differs.
+
+```bash
+sudo apt install build-essential python3 git        # toolchain for the native modules (better-sqlite3, node-pty)
+git clone https://github.com/wrapperNo1/claudecodeui-fork.git && cd claudecodeui-fork
+git remote add upstream https://github.com/siteboon/claudecodeui.git
+npm ci && npm run build && npm link                 # `cloudcli` on PATH (use a user-writable npm prefix)
+# keep it running, restart-safe during updates:
+mkdir -p ~/.config/systemd/user && cp deploy/linux/cloudcli.service ~/.config/systemd/user/
+$EDITOR ~/.config/systemd/user/cloudcli.service     # set the ExecStart path
+systemctl --user daemon-reload && systemctl --user enable --now cloudcli && loginctl enable-linger "$USER"
+```
+
+`deploy/linux/cloudcli-supervisor.sh` is the equivalent of `start-cloudcli.ps1`: restart with backoff, log to `~/.cloudcli/logs`, wait on `update.lock`. Shell scripts are forced to LF via `.gitattributes`.
