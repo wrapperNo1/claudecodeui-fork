@@ -52,7 +52,8 @@ export function createSystemModule(options: SystemModuleOptions): Router {
   const systemUpdateService = createSystemUpdateService({
     ...options,
     homeDirectory: os.homedir(),
-    environment: process.env,
+    // The fork's updater stops this server by pid when it must reinstall dependencies.
+    environment: { ...process.env, CLOUDCLI_SERVER_PID: String(process.pid) },
     runShellCommand,
     logInfo: (message, detail) => console.log(message, detail ?? ''),
     logError: (message, detail) => console.error(message, detail ?? ''),

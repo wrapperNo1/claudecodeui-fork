@@ -26,6 +26,10 @@ Code: `server/modules/usage` (`GET /api/usage/weekly`) and `src/modules/usage`.
 node scripts/sync-upstream.mjs   # fetch upstream, merge into main, reinstall if needed, rebuild, push origin
 ```
 
-It aborts without changes on a merge conflict. The in-app **Update** button runs the same script. Restart the server afterwards.
+It aborts without changes on a merge conflict. The in-app **Update** button runs the same script.
+
+- Dependencies unchanged: rebuilds in place; restart the server afterwards.
+- Dependencies changed (`package-lock.json` differs from `node_modules`): `npm ci` cannot run beside a live server, so a detached helper stops the server, reinstalls, rebuilds (rolling back to the pre-merge commit on failure), pushes and releases `~/.cloudcli/update.lock`. A supervisor must restart the server: the Windows wrapper `start-cloudcli.ps1` waits on that lock; on Linux set `CLOUDCLI_START_COMMAND` (e.g. `systemctl --user start cloudcli`) and have systemd use `Restart=no` while updating or a wrapper that honours the lock. Log: `~/.cloudcli/update.log`.
+- `--inline` runs everything in the current process (use it from a terminal with the server stopped).
 
 To use this fork instead of the npm package: clone it, `npm ci && npm run build`, then `npm link` so the `cloudcli` command points here.
