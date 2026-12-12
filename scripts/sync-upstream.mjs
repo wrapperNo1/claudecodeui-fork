@@ -14,7 +14,7 @@
 // Env:   CLOUDCLI_SERVER_PID  pid of the running server to stop in phase 2 (set by the server's Update button)
 //        CLOUDCLI_START_COMMAND  optional command run after phase 2 to start the server again (Linux/systemd:
 //                                e.g. `systemctl --user start cloudcli`); on Windows the wrapper restarts it.
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -118,7 +118,10 @@ function spawnDetachedApply(before) {
   if (process.platform === 'win32') {
     const quoted = childArgs.map((a) => `'${a.replace(/'/g, "''")}'`).join(',');
     const command = `Start-Process -WindowStyle Hidden -FilePath '${process.execPath.replace(/'/g, "''")}' -ArgumentList ${quoted} -WorkingDirectory '${root.replace(/'/g, "''")}'`;
-    spawn('powershell.exe', ['-NoProfile', '-Command', command], { stdio: 'ignore', windowsHide: true }).unref();
+    // Must wait for powershell to finish: if this process exits first, Windows tears powershell down before
+    // Start-Process has launched the helper (the helper then never runs).
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { stdio: 'ignore', windowsHide: true });
+    if (result.status !== 0) throw new Error(`Could not start the background updater (powershell exit ${result.status}).`);
   } else {
     spawn(process.execPath, childArgs, { cwd: root, detached: true, stdio: 'ignore' }).unref();
   }
@@ -163,9 +166,9 @@ try {
     console.log(`${summary} Dependencies reinstalled and rebuilt. Start the server.`);
   } else {
     spawnDetachedApply(before);
-    console.log(`${summary} Dependencies changed: the server will stop, reinstall, rebuild and restart on its own in a few minutes (log: ${logFile}).`);
+    log(`${summary} Dependencies changed: the server will stop, reinstall, rebuild and restart on its own in a few minutes (log: ${logFile}).`);
   }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
+  log(error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
