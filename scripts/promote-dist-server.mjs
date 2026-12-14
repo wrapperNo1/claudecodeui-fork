@@ -34,6 +34,14 @@ if (!fs.existsSync(`${NEXT}/${ENTRY}`)) {
   process.exit(1);
 }
 
+// tsc writes files without the executable bit, so the `cloudcli` bin (which npm link
+// points at) would fail with "Permission denied" on Linux/macOS after every rebuild.
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+for (const bin of Object.values(typeof pkg.bin === 'string' ? { cli: pkg.bin } : pkg.bin ?? {})) {
+  const staged = bin.replace(/^(\.\/)?dist-server\//, `${NEXT}/`);
+  if (staged !== bin && fs.existsSync(staged)) fs.chmodSync(staged, 0o755);
+}
+
 fs.rmSync(OLD, { recursive: true, force: true });
 if (fs.existsSync(LIVE)) {
   fs.renameSync(LIVE, OLD);
