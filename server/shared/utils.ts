@@ -1239,19 +1239,29 @@ export async function findFilesRecursivelyCreatedAfter(
   rootDir: string,
   extension: string,
   lastScanAt: Date | null,
-  fileList: string[] = []
+  fileList: string[] = [],
+  depth = 0
 ): Promise<string[]> {
+  // Link loops cannot recurse forever; transcripts sit at most a few levels down.
+  if (depth > 8) {
+    return fileList;
+  }
+
   try {
     const entries = await readdir(rootDir, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(rootDir, entry.name);
 
-      if (entry.isDirectory()) {
-        await findFilesRecursivelyCreatedAfter(fullPath, extension, lastScanAt, fileList);
+      // Folders may be symlinks/junctions (e.g. project folders shared between dual-boot OSes).
+      const isLink = entry.isSymbolicLink();
+      const linkStat = isLink ? await stat(fullPath).catch(() => null) : null;
+
+      if (entry.isDirectory() || linkStat?.isDirectory()) {
+        await findFilesRecursivelyCreatedAfter(fullPath, extension, lastScanAt, fileList, depth + 1);
         continue;
       }
 
-      if (!entry.isFile() || !entry.name.endsWith(extension)) {
+      if (!(entry.isFile() || linkStat?.isFile()) || !entry.name.endsWith(extension)) {
         continue;
       }
 

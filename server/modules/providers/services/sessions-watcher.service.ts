@@ -251,7 +251,9 @@ export async function initializeSessionsWatcher(): Promise<void> {
         ignored: createWatcherIgnoredMatcher(rootPath),
         persistent: true,
         ignoreInitial: true,
-        followSymlinks: false,
+        // Follow links: project folders may be junctions/symlinks into a store shared with another OS
+        // (dual boot), and their sessions must still show up live. `depth` caps any link loop.
+        followSymlinks: true,
         depth: 6,
         // Polling reaches filesystems that native events cannot: WSL's /mnt/c,
         // network shares, some container mounts. Where native events do work,
