@@ -153,6 +153,15 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
+    // Fork: a manual rename recorded in the transcript (`custom-title`, written by Claude Code's /rename and by this
+    // fork's rename endpoint) wins over the stored name, so renames made on the other OS reach this database.
+    const titles = await this.readSessionTitles(filePath, parsed.sessionId);
+    if (titles.customTitle?.trim()) {
+      return {
+        ...parsed,
+        sessionName: normalizeSessionName(titles.customTitle, 'Untitled Claude Session'),
+      };
+    }
     if (existingSessionName && existingSessionName !== 'Untitled Claude Session') {
       return {
         ...parsed,
@@ -160,7 +169,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       };
     }
 
-    let sessionName = await this.extractSessionTitle(filePath, parsed.sessionId);
+    let sessionName = titles.aiTitle || titles.lastPrompt;
     if (!sessionName) {
       sessionName = nameMap.get(parsed.sessionId);
     }
@@ -181,10 +190,10 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    *
    * Returns undefined on a missing or unreadable file so sync can continue.
    */
-  private async extractSessionTitle(
+  private async readSessionTitles(
     filePath: string,
     sessionId: string
-  ): Promise<string | undefined> {
+  ): Promise<{ customTitle?: string; aiTitle?: string; lastPrompt?: string }> {
     try {
       const content = await readFile(filePath, 'utf8');
       const lines = content.split(/\r?\n/);
@@ -232,11 +241,11 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         }
       }
 
-      return foundCustomTitle || foundAiTitle || foundLastPrompt;
+      return { customTitle: foundCustomTitle, aiTitle: foundAiTitle, lastPrompt: foundLastPrompt };
     } catch {
       // Ignore missing/unreadable files so sync can continue.
     }
 
-    return undefined;
+    return {};
   }
 }

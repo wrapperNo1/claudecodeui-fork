@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
@@ -965,6 +966,34 @@ export const sessionsService = {
     }
 
     sessionsDb.updateSessionCustomName(sessionId, summary);
+    persistClaudeCustomTitle(session, summary);
     return { sessionId, summary };
   },
 };
+
+/**
+ * Fork: also records a Claude rename in the transcript, as the `custom-title` line Claude Code's own `/rename`
+ * writes. The database is per machine/OS, the transcript is shared, so the name follows the session to the other
+ * OS (the synchronizer prefers `custom-title`) and into Claude Code's `/resume` list. Best effort: a missing or
+ * read-only transcript keeps the database rename.
+ */
+function persistClaudeCustomTitle(
+  session: { provider: string; provider_session_id: string | null; jsonl_path: string | null },
+  title: string,
+): void {
+  if (session.provider !== 'claude' || !session.provider_session_id || !session.jsonl_path) {
+    return;
+  }
+  try {
+    if (!fs.existsSync(session.jsonl_path)) {
+      return;
+    }
+    const line = JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: session.provider_session_id });
+    // Keep the file's mtime: it is the session's "last activity" for sorting, and a rename is not activity.
+    const before = fs.statSync(session.jsonl_path);
+    fs.appendFileSync(session.jsonl_path, `${line}\n`, 'utf8');
+    fs.utimesSync(session.jsonl_path, before.atime, before.mtime);
+  } catch (error) {
+    console.warn(`[sessions] could not write custom-title to ${session.jsonl_path}:`, error);
+  }
+}
