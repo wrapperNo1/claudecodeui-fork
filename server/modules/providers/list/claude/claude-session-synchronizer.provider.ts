@@ -7,6 +7,7 @@ import {
   buildLookupMap,
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
+  mapForeignProjectPath,
   normalizeSessionName,
   readFileTimestamps,
 } from '@/shared/utils.js';
@@ -119,7 +120,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     const parsed = await extractFirstValidJsonlData(filePath, (rawData) => {
       const data = rawData as Record<string, unknown>;
       const sessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
-      const projectPath = typeof data.cwd === 'string' ? data.cwd : undefined;
+      const projectPath = typeof data.cwd === 'string' ? mapForeignProjectPath(data.cwd) : undefined;
 
       if (!sessionId || !projectPath) {
         return null;

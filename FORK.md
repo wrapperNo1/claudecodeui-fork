@@ -50,3 +50,7 @@ systemctl --user daemon-reload && systemctl --user enable --now cloudcli && logi
 ```
 
 `deploy/linux/cloudcli-supervisor.sh` is the equivalent of `start-cloudcli.ps1`: restart with backoff, log to `~/.cloudcli/logs`, wait on `update.lock`. Shell scripts are forced to LF via `.gitattributes`.
+
+## Dual boot: sessions shared between Windows and Linux
+
+Project folders in `~/.claude/projects` may be junctions (Windows) or symlinks (Linux) into one store on a shared drive, so a chat started on one OS can be continued on the other. The session scan and the watcher follow those links. A session records the `cwd` of the OS it started on; `CLOUDCLI_PATH_MAP` (env or `.env`, `from=to` pairs separated by `;`) maps it to this OS, e.g. `CLOUDCLI_PATH_MAP=D:\Development=/mnt/d/Development` on Linux and `CLOUDCLI_PATH_MAP=/mnt/d/Development=D:\Development` on Windows. Claude Code itself finds the transcript through the linked folder of the mapped path.

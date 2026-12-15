@@ -1225,6 +1225,45 @@ export function sanitizeLeafDirectoryName(inputName: string, label = 'directory 
   return normalized;
 }
 
+/**
+ * Maps a project path recorded on another OS to this machine's form, using
+ * `CLOUDCLI_PATH_MAP` (`from=to` pairs separated by `;`, e.g.
+ * `D:\Development=/mnt/d/Development` on Linux, the reverse on Windows).
+ *
+ * Dual-boot setups share one transcript store, so a session can carry the
+ * other OS's `cwd`. Prefixes match case-insensitively with either slash; the
+ * result uses the separator style of `to`. Unmapped paths are returned as is.
+ */
+export function mapForeignProjectPath(projectPath: string, rawMap = process.env.CLOUDCLI_PATH_MAP): string {
+  if (!rawMap) {
+    return projectPath;
+  }
+
+  const toSlashes = (value: string): string => value.replace(/\\/g, '/').replace(/\/+$/, '');
+  const candidate = toSlashes(projectPath);
+
+  for (const pair of rawMap.split(';')) {
+    const separator = pair.indexOf('=');
+    if (separator <= 0) {
+      continue;
+    }
+
+    const from = toSlashes(pair.slice(0, separator).trim());
+    const to = pair.slice(separator + 1).trim();
+    const lowerCandidate = candidate.toLowerCase();
+    const lowerFrom = from.toLowerCase();
+    if (!from || !to || (lowerCandidate !== lowerFrom && !lowerCandidate.startsWith(`${lowerFrom}/`))) {
+      continue;
+    }
+
+    const rest = candidate.slice(from.length);
+    const separatorStyle = to.includes('\\') ? '\\' : '/';
+    return to.replace(/[\\/]+$/, '') + rest.replace(/\//g, separatorStyle);
+  }
+
+  return projectPath;
+}
+
 // ---------------------------
 //----------------- SESSION SYNCHRONIZER FILESYSTEM HELPERS ------------
 /**
