@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -171,7 +171,22 @@ export async function buildWeeklyUsageSnapshot(dependencies: SnapshotDependencie
 
 type TranscriptFile = { file: string; mtimeMs: number; size: number };
 
-async function* walkTranscripts(directory: string, minMtimeMs: number): AsyncGenerator<TranscriptFile> {
+async function* walkTranscripts(
+  directory: string,
+  minMtimeMs: number,
+  visited: Set<string> = new Set(),
+): AsyncGenerator<TranscriptFile> {
+  // Project folders can be symlinks/junctions into a store shared between two OSes (fork), so links are
+  // followed; the real path set stops a link loop from recursing forever.
+  try {
+    const real = await realpath(directory);
+    if (visited.has(real)) {
+      return;
+    }
+    visited.add(real);
+  } catch {
+    return;
+  }
   let entries;
   try {
     entries = await readdir(directory, { withFileTypes: true });
@@ -180,9 +195,20 @@ async function* walkTranscripts(directory: string, minMtimeMs: number): AsyncGen
   }
   for (const entry of entries) {
     const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      yield* walkTranscripts(full, minMtimeMs);
-    } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+    let isDirectory = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (entry.isSymbolicLink()) {
+      try {
+        const target = await stat(full);
+        isDirectory = target.isDirectory();
+        isFile = target.isFile();
+      } catch {
+        continue; // Dangling link.
+      }
+    }
+    if (isDirectory) {
+      yield* walkTranscripts(full, minMtimeMs, visited);
+    } else if (isFile && entry.name.endsWith('.jsonl')) {
       try {
         const info = await stat(full);
         if (info.mtimeMs >= minMtimeMs) {
