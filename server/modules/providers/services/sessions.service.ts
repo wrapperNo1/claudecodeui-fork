@@ -989,10 +989,9 @@ function persistClaudeCustomTitle(
       return;
     }
     const line = JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: session.provider_session_id });
-    // Keep the file's mtime: it is the session's "last activity" for sorting, and a rename is not activity.
-    const before = fs.statSync(session.jsonl_path);
+    // The mtime changes on purpose, so the other OS's incremental scan picks the rename up; the synchronizer sorts
+    // by the last real transcript entry, not the mtime, so a rename does not reorder the list.
     fs.appendFileSync(session.jsonl_path, `${line}\n`, 'utf8');
-    fs.utimesSync(session.jsonl_path, before.atime, before.mtime);
   } catch (error) {
     console.warn(`[sessions] could not write custom-title to ${session.jsonl_path}:`, error);
   }

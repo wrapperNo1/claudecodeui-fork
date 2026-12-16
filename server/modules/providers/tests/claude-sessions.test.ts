@@ -2286,3 +2286,42 @@ test('extractFirstValidJsonlData closes the file stream on the no-match path', {
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('synchronizeFile dates a session by its last real entry, ignoring a later custom-title (fork)', { concurrency: false }, async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'claude-sync-activity-'));
+  const workspacePath = path.join(tmp, 'workspace');
+  await mkdir(workspacePath, { recursive: true });
+  const restoreHomeDir = patchHomeDir(tmp);
+
+  try {
+    const claudeHome = path.join(tmp, '.claude');
+    await mkdir(claudeHome, { recursive: true });
+    await writeFile(path.join(claudeHome, 'history.jsonl'), '', 'utf8');
+
+    await writeSessionJsonl(workspacePath, 'test-session-1.jsonl', [
+      JSON.stringify({
+        parentUuid: 'msg-1',
+        isSidechain: false,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+        type: 'assistant',
+        uuid: 'msg-2',
+        sessionId: 'test-session-1',
+        timestamp: '2026-08-02T03:04:05.000Z',
+      }),
+      // A rename written much later (e.g. on the other OS) must not count as activity.
+      JSON.stringify({ type: 'custom-title', customTitle: 'Renamed later', sessionId: 'test-session-1', timestamp: '2026-12-01T00:00:00.000Z' }),
+    ]);
+
+    await withIsolatedDatabase(async () => {
+      const synchronizer = new ClaudeSessionSynchronizer();
+      const result = await synchronizer.synchronizeFile(path.join(workspacePath, 'test-session-1.jsonl'));
+      assert.ok(result, 'synchronizeFile should return a session id');
+      const session = sessionsDb.getSessionById(result!);
+      assert.equal(session?.custom_name, 'Renamed later');
+      assert.equal(new Date(session!.updated_at).toISOString(), '2026-08-02T03:04:05.000Z');
+    });
+  } finally {
+    restoreHomeDir();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

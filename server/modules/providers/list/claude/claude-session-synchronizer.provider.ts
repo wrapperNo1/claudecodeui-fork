@@ -17,6 +17,8 @@ type ParsedSession = {
   sessionId: string;
   projectPath: string;
   sessionName?: string;
+  /** Fork: time of the last transcript entry that is real activity (not a rename); used as the session's updated time. */
+  lastActivityAt?: string;
 };
 
 /**
@@ -72,7 +74,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         parsed.projectPath,
         parsed.sessionName,
         timestamps.createdAt,
-        timestamps.updatedAt,
+        parsed.lastActivityAt ?? timestamps.updatedAt,
         filePath
       );
       processed += 1;
@@ -105,7 +107,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.projectPath,
       parsed.sessionName,
       timestamps.createdAt,
-      timestamps.updatedAt,
+      parsed.lastActivityAt ?? timestamps.updatedAt,
       filePath
     );
   }
@@ -159,12 +161,14 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     if (titles.customTitle?.trim()) {
       return {
         ...parsed,
+        lastActivityAt: titles.lastActivityAt,
         sessionName: normalizeSessionName(titles.customTitle, 'Untitled Claude Session'),
       };
     }
     if (existingSessionName && existingSessionName !== 'Untitled Claude Session') {
       return {
         ...parsed,
+        lastActivityAt: titles.lastActivityAt,
         sessionName: normalizeSessionName(existingSessionName, 'Untitled Claude Session'),
       };
     }
@@ -176,6 +180,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
 
     return {
       ...parsed,
+      lastActivityAt: titles.lastActivityAt,
       sessionName: normalizeSessionName(sessionName, 'Untitled Claude Session'),
     };
   }
@@ -193,7 +198,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
   private async readSessionTitles(
     filePath: string,
     sessionId: string
-  ): Promise<{ customTitle?: string; aiTitle?: string; lastPrompt?: string }> {
+  ): Promise<{ customTitle?: string; aiTitle?: string; lastPrompt?: string; lastActivityAt?: string }> {
     try {
       const content = await readFile(filePath, 'utf8');
       const lines = content.split(/\r?\n/);
@@ -201,6 +206,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       let foundCustomTitle: string | undefined;
       let foundAiTitle: string | undefined;
       let foundLastPrompt: string | undefined;
+      let lastActivityMs: number | undefined;
 
       for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index]?.trim();
@@ -218,6 +224,14 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         const data = parsed as Record<string, unknown>;
         const eventType = typeof data.type === 'string' ? data.type : undefined;
         const eventSessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
+
+        // A rename (custom-title) is not activity: it must not move the session up the newest-first list.
+        if (eventType !== 'custom-title' && typeof data.timestamp === 'string') {
+          const ms = Date.parse(data.timestamp);
+          if (Number.isFinite(ms) && (lastActivityMs === undefined || ms > lastActivityMs)) {
+            lastActivityMs = ms;
+          }
+        }
 
         if (eventSessionId !== sessionId) {
           continue;
@@ -241,7 +255,12 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         }
       }
 
-      return { customTitle: foundCustomTitle, aiTitle: foundAiTitle, lastPrompt: foundLastPrompt };
+      return {
+        customTitle: foundCustomTitle,
+        aiTitle: foundAiTitle,
+        lastPrompt: foundLastPrompt,
+        lastActivityAt: lastActivityMs === undefined ? undefined : new Date(lastActivityMs).toISOString(),
+      };
     } catch {
       // Ignore missing/unreadable files so sync can continue.
     }
