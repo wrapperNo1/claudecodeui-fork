@@ -20,6 +20,9 @@ const dayLabelFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 const resetFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 const hourFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 
+/** An account reading older than this is flagged as stale (the server refreshes it every few minutes). */
+const STALE_READING_MS = 15 * 60_000;
+
 function formatPct(value: number): string {
   return value >= 10 ? `${Math.round(value)}%` : `${value.toFixed(1)}%`;
 }
@@ -125,6 +128,9 @@ function WeeklyUsageBar() {
   const elapsedPct = Math.min(100, Math.max(0, ((nowMs - snapshot.windowStartMs) / windowMs) * 100));
   const usedPct = snapshot.utilizationPct;
   const hasUsage = usedPct !== null;
+  // The account figure normally refreshes every few minutes; an old one is shown, but flagged.
+  const readingAgeMs = snapshot.readingAgeMs ?? 0;
+  const isStale = readingAgeMs > STALE_READING_MS;
   const remaining = formatRemaining(snapshot.windowEndMs - nowMs);
   // When usage is ahead of the clock, show how long until elapsed time reaches the used share (assuming no more use).
   const catchUpMs = hasUsage && usedPct > elapsedPct ? ((usedPct - elapsedPct) / 100) * windowMs : null;
@@ -143,6 +149,14 @@ function WeeklyUsageBar() {
           <span className={aheadOfPace ? 'font-medium text-amber-500' : 'text-foreground'} title="Share of the weekly limit used">
             {hasUsage ? `${formatPct(usedPct)} used` : 'usage n/a'}
           </span>
+          {hasUsage && isStale ? (
+            <span
+              className="text-amber-500"
+              title="The account usage endpoint has not answered since this reading, so the real figure is probably higher. Claude Code renews the login (and fixes this) the next time it runs on this OS."
+            >
+              stale {formatRemaining(readingAgeMs)} old
+            </span>
+          ) : null}
           <span className="text-muted-foreground" title="Share of the week between resets that has passed">
             {formatPct(elapsedPct)} elapsed
           </span>

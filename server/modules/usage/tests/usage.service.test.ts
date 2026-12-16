@@ -73,6 +73,21 @@ test('snapshot distributes utilization by weight and dedupes events', async () =
   assert.ok(Math.abs(total - 40) < 1e-9);
 });
 
+test('snapshot reports how old the account reading is, so a failing endpoint cannot pass an old figure off as current', async () => {
+  const windowEnd = Date.UTC(2026, 11, 4, 16);
+  const nowMs = windowEnd - 2 * DAY;
+  const base = { now: () => nowMs, getResetAnchorMs: () => windowEnd, loadEvents: async () => [] };
+  const old = await buildWeeklyUsageSnapshot({
+    ...base,
+    fetchAccountUsage: async () => ({ utilizationPct: 59, resetsAtMs: windowEnd, readAtMs: nowMs - 16 * HOUR }),
+  });
+  assert.equal(old.readingAgeMs, 16 * HOUR);
+  const unknown = await buildWeeklyUsageSnapshot({ ...base, fetchAccountUsage: async () => ({ utilizationPct: 59, resetsAtMs: windowEnd }) });
+  assert.equal(unknown.readingAgeMs, null);
+  const none = await buildWeeklyUsageSnapshot({ ...base, fetchAccountUsage: async () => null });
+  assert.equal(none.readingAgeMs, null);
+});
+
 test('snapshot without account data projects the window from the last reset and has no limit shares', async () => {
   const lastReset = Date.UTC(2026, 11, 4, 16);
   const snapshot = await buildWeeklyUsageSnapshot({

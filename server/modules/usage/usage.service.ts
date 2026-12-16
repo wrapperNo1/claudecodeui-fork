@@ -10,6 +10,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // for 3 minutes and the last good reading is kept (and persisted) to bridge failures and restarts.
 const USAGE_CACHE_TTL_MS = 3 * 60_000;
 const USAGE_MIN_BACKOFF_MS = 5 * 60_000;
+const USAGE_MAX_BACKOFF_MS = 15 * 60_000;
 const USAGE_FAILURE_RETRY_MS = 60_000;
 const USAGE_CACHE_FILE = path.join(os.homedir(), '.cloudcli', 'weekly-usage-cache.json');
 const USAGE_ENDPOINT = 'https://api.anthropic.com/api/oauth/usage';
@@ -34,6 +35,11 @@ export type WeeklyUsageSnapshot = {
   elapsedPct: number;
   /** Percentage of the weekly limit consumed, or null when the account figure is unavailable. */
   utilizationPct: number | null;
+  /**
+   * Age of the account reading in ms, or null without one. A large value means the endpoint has been failing
+   * (expired login, rate limit) and the figure is old, so the bar must not present it as current.
+   */
+  readingAgeMs: number | null;
   /** Split by local calendar day (the first and last day are partial). */
   calendarDays: UsageDayBucket[];
   /** Split into seven 24h blocks that start at the weekly reset time. */
@@ -42,7 +48,8 @@ export type WeeklyUsageSnapshot = {
 
 export type UsageEvent = { timestampMs: number; weight: number; key: string };
 
-type AccountUsage = { utilizationPct: number; resetsAtMs: number };
+/** `readAtMs` is when the figure was read from the account endpoint; a restored reading keeps its original time. */
+type AccountUsage = { utilizationPct: number; resetsAtMs: number; readAtMs?: number };
 
 type SnapshotDependencies = {
   now: () => number;
@@ -164,6 +171,7 @@ export async function buildWeeklyUsageSnapshot(dependencies: SnapshotDependencie
     nowMs,
     elapsedPct: Math.min(100, Math.max(0, ((nowMs - windowStartMs) / WEEK_MS) * 100)),
     utilizationPct,
+    readingAgeMs: account?.readAtMs === undefined ? null : Math.max(0, nowMs - account.readAtMs),
     calendarDays: buildBuckets(splitByCalendarDay(windowStartMs, windowEndMs), unique, utilizationPct),
     rollingDays: buildBuckets(splitByRollingDay(windowStartMs), unique, utilizationPct),
   };
@@ -267,13 +275,25 @@ function createAccountUsageFetcher(
   let nextAttemptAtMs = 0;
   let inFlight: Promise<void> | null = null;
   let restored = false;
+  let lastFailure: string | null = null;
+  let seenCredentialsMtimeMs = 0;
+  const credentialsPath = path.join(claudeHome, '.credentials.json');
+
+  // Logged once per distinct reason: without this, a failing endpoint silently keeps an old figure on screen.
+  const fail = (reason: string, retryInMs: number): void => {
+    nextAttemptAtMs = now() + retryInMs;
+    if (reason !== lastFailure) {
+      lastFailure = reason;
+      console.warn(`[usage] account usage unavailable (${reason}); keeping the last reading, next try in ${Math.round(retryInMs / 1000)} s`);
+    }
+  };
 
   const request = async (): Promise<void> => {
     try {
-      const credentials = JSON.parse(await readFile(path.join(claudeHome, '.credentials.json'), 'utf8'));
+      const credentials = JSON.parse(await readFile(credentialsPath, 'utf8'));
       const accessToken = credentials?.claudeAiOauth?.accessToken;
       if (typeof accessToken !== 'string' || !accessToken) {
-        nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+        fail('no access token in .credentials.json', USAGE_FAILURE_RETRY_MS);
         return;
       }
       const response = await fetch(USAGE_ENDPOINT, {
@@ -282,18 +302,23 @@ function createAccountUsageFetcher(
       });
       if (response.status === 429) {
         const retryAfterMs = Number(response.headers.get('retry-after')) * 1000;
-        nextAttemptAtMs = now() + Math.max(USAGE_MIN_BACKOFF_MS, Number.isFinite(retryAfterMs) ? retryAfterMs : 0);
+        fail('HTTP 429', Math.min(USAGE_MAX_BACKOFF_MS, Math.max(USAGE_MIN_BACKOFF_MS, Number.isFinite(retryAfterMs) ? retryAfterMs : 0)));
         return;
       }
       if (!response.ok) {
-        nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+        // 401 = the login's access token expired; Claude Code renews it the next time it runs on this OS.
+        fail(`HTTP ${response.status}`, USAGE_FAILURE_RETRY_MS);
         return;
       }
       const sevenDay = ((await response.json()) as { seven_day?: any })?.seven_day;
       const resetsAtMs = Date.parse(sevenDay?.resets_at);
       if (typeof sevenDay?.utilization !== 'number' || !Number.isFinite(resetsAtMs)) {
-        nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+        fail('unexpected response shape', USAGE_FAILURE_RETRY_MS);
         return;
+      }
+      if (lastFailure !== null) {
+        console.log('[usage] account usage reading restored');
+        lastFailure = null;
       }
       // Prefer the precise figure when present; the integer one is rounded (64.3 is reported as 65).
       const precise = typeof sevenDay.utilization_precise === 'number' ? sevenDay.utilization_precise : sevenDay.utilization;
@@ -302,13 +327,20 @@ function createAccountUsageFetcher(
       nextAttemptAtMs = 0;
       await mkdir(path.dirname(USAGE_CACHE_FILE), { recursive: true });
       await writeFile(USAGE_CACHE_FILE, JSON.stringify({ ...lastGood, savedAtMs: lastGoodAtMs }));
-    } catch {
-      nextAttemptAtMs = now() + USAGE_FAILURE_RETRY_MS;
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error), USAGE_FAILURE_RETRY_MS);
     }
   };
 
   const fetchAccountUsage = async () => {
     const nowMs = now();
+    // Claude Code rewrites the login file when it renews the token: that is the moment a failing endpoint can
+    // work again, so skip any backoff then instead of waiting it out.
+    const credentialsMtimeMs = await stat(credentialsPath).then((info) => info.mtimeMs, () => 0);
+    if (credentialsMtimeMs > seenCredentialsMtimeMs) {
+      seenCredentialsMtimeMs = credentialsMtimeMs;
+      nextAttemptAtMs = 0;
+    }
     if (!restored) {
       restored = true;
       try {
@@ -329,7 +361,7 @@ function createAccountUsageFetcher(
       await inFlight;
     }
     // A reading from a past week is useless once its reset has passed.
-    return lastGood && lastGood.resetsAtMs > nowMs ? lastGood : null;
+    return lastGood && lastGood.resetsAtMs > nowMs ? { ...lastGood, readAtMs: lastGoodAtMs } : null;
   };
 
   return { fetchAccountUsage, getResetAnchorMs: () => lastGood?.resetsAtMs ?? null };

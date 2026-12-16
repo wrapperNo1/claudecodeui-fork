@@ -2064,6 +2064,8 @@ export type WeeklyUsageSnapshot = {
   nowMs: number;
   elapsedPct: number;
   utilizationPct: number | null;
+  /** Age of the account figure in ms (null when there is none); large when the usage endpoint has been failing. Absent on older servers. */
+  readingAgeMs?: number | null;
   calendarDays: WeeklyUsageDay[];
   rollingDays: WeeklyUsageDay[];
 };
