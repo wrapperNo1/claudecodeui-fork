@@ -1346,7 +1346,8 @@ async function queryClaudeSDK(
     // reads it. For a steered message that echo is the only word on when — and
     // whether — Claude actually took it in; the run loop below drops every
     // other echo, so nothing else changes on screen.
-    sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), 'replay-user-messages': null };
+    // `chrome` loads the Claude-in-Chrome tools (native host in ~/.claude/chrome).
+    sdkOptions.extraArgs = { ...(sdkOptions.extraArgs || {}), 'replay-user-messages': null, chrome: null };
 
     // Every turn uses streaming input so stdin stays open past the turn's
     // `result`. The message list is reusable, but each query attempt needs its
