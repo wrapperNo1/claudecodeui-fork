@@ -18,6 +18,33 @@ import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRende
 import { MemoryCitations } from '@/modules/chat/transcript/MemoryCitations';
 import { useDismissSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
 
+/**
+ * Short label for a message time: just the clock time for today, with the date added for earlier days
+ * (and the year when it is not the current one). Returns '' for a missing or unparseable timestamp.
+ */
+function formatMessageTime(timestamp: ChatMessage['timestamp'], now: Date = new Date()): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (date.toDateString() === now.toDateString()) {
+    return time;
+  }
+  const day = date.toLocaleDateString([], {
+    day: 'numeric',
+    month: 'short',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+  return `${day}, ${time}`;
+}
+
+/** Full local date and time with seconds, shown as the tooltip on a message time. */
+function formatFullMessageTime(timestamp: ChatMessage['timestamp']): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString([], { dateStyle: 'full', timeStyle: 'medium' });
+}
+
 type MessageComponentProps = {
   message: ChatMessage;
   prevMessage: ChatMessage | null;
@@ -124,7 +151,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
     !message.isThinking;
 
 
-  const formattedTime = useMemo(() => new Date(message.timestamp).toLocaleTimeString(), [message.timestamp]);
+  const formattedTime = useMemo(() => formatMessageTime(message.timestamp), [message.timestamp]);
+  const fullTime = useMemo(() => formatFullMessageTime(message.timestamp), [message.timestamp]);
   const shouldHideThinkingMessage = Boolean(message.isThinking && !showThinking);
 
   if (shouldHideThinkingMessage) {
@@ -158,7 +186,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                 </Markdown>
               )}
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">{formattedTime}</div>
+            <div className="mt-1 text-xs text-muted-foreground" title={fullTime}>{formattedTime}</div>
           </div>
         ) : (
           <div className={`${railClassName} rounded-t-lg pb-1.5 pt-2`}>
@@ -241,13 +269,13 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                   {shouldShowUserCopyControl && (
                     <MessageCopyControl content={userCopyContent} messageType="user" />
                   )}
-                  <span>{formattedTime}</span>
+                  <span title={fullTime}>{formattedTime}</span>
                 </div>
               </div>
             ) : (
               /* Attachment-only turn: no text bubble, but the timestamp still shows */
               <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
-                <span>{formattedTime}</span>
+                <span title={fullTime}>{formattedTime}</span>
               </div>
             )}
           </div>
@@ -513,7 +541,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
               <MemoryCitations citations={message.memoryCitations} />
             )}
 
-            {(shouldShowAssistantCopyControl || !isGrouped) && (
+            {(shouldShowAssistantCopyControl || !isGrouped || (Boolean(formattedTime) && !message.isThinking)) && (
               <div className="mt-1 flex w-full items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
                 {shouldShowAssistantCopyControl && (
                   <MessageCopyControl content={assistantCopyContent} messageType="assistant" />
@@ -526,7 +554,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                     copy and speak it is not gated on the copy control, and an
                     exported transcript keeps it wherever the footer renders. */}
                 <MessageModelLabel model={message.model} />
-                {!isGrouped && <span>{formattedTime}</span>}
+                {formattedTime && <span title={fullTime}>{formattedTime}</span>}
               </div>
             )}
           </div>
