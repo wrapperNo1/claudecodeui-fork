@@ -157,7 +157,10 @@ app.get('/health', (req, res) => {
         status: 'ok',
         timestamp: new Date().toISOString(),
         installMode,
-        version: RUNNING_VERSION
+        version: RUNNING_VERSION,
+        // Which machine answers (active/passive failover behind one URL).
+        machine: process.env.CLOUDCLI_MACHINE_NAME || os.hostname(),
+        role: process.env.CLOUDCLI_MACHINE_ROLE === 'failover' ? 'failover' : 'primary'
     });
 });
 

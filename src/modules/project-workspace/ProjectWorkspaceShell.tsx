@@ -7,6 +7,7 @@ import ProjectMainRegion from '@/modules/project-workspace/ProjectMainRegion';
 import ProjectQuickSettingsRegion from '@/modules/project-workspace/ProjectQuickSettingsRegion';
 import ProjectSidebarRegion from '@/modules/project-workspace/ProjectSidebarRegion';
 import { WeeklyUsageBar } from '@/modules/usage';
+import { MachineBadge } from '@/modules/machine';
 
 /** Rendered by ProjectWorkspaceRoute to lay out the weekly usage bar, workspace sidebar, main region and global overlays. */
 function ProjectWorkspaceShell({
@@ -20,6 +21,7 @@ function ProjectWorkspaceShell({
       className="fixed inset-0 flex flex-col bg-background"
       style={{ bottom: 'var(--keyboard-height, 0px)' }}
     >
+      <MachineBadge />
       <WeeklyUsageBar />
       <div className="flex min-h-0 flex-1">
         <ProjectEffects navigate={navigate} />
