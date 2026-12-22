@@ -5,8 +5,8 @@ type MachineInfo = { machine: string; role: 'primary' | 'failover' };
 const POLL_MS = 15_000;
 
 /**
- * Names the machine that is serving this page. With active/passive failover behind one URL, the badge turns
- * amber on the failover machine so it is obvious which one you are working on. Hidden until the first reading.
+ * Names the machine that is serving this page, as a compact pill that sits inside the usage bar's first line.
+ * With active/passive failover behind one URL, it turns amber on the failover machine. Hidden until the first reading.
  */
 function MachineBadge() {
   const [info, setInfo] = useState<MachineInfo | null>(null);
@@ -52,17 +52,18 @@ function MachineBadge() {
   }
 
   const failover = info.role === 'failover';
+  // "Ansari-PC (CachyOS)" -> "Ansari-PC": the full name stays in the tooltip, the pill stays short enough for one line.
+  const shortName = info.machine.replace(/\s*\(.*\)\s*$/, '');
   return (
-    <div
-      className={`flex items-center gap-2 px-3 py-0.5 text-xs font-medium ${
-        failover ? 'bg-amber-500 text-black' : 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+    <span
+      className={`inline-flex min-w-0 max-w-32 shrink items-center gap-1 truncate rounded px-1.5 text-[10px] font-semibold leading-4 ${
+        failover ? 'bg-amber-500 text-black' : 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-300'
       }`}
-      title={failover ? 'Failover machine: the primary is not answering' : 'Primary machine'}
+      title={`${info.machine}${failover ? ': failover machine, the primary is not answering' : ': primary machine'}${offline ? ' (reconnecting...)' : ''}`}
     >
-      <span className="inline-block h-2 w-2 rounded-full bg-current" />
-      <span>{failover ? `FAILOVER: ${info.machine}` : info.machine}</span>
-      {offline && <span className="opacity-70">(reconnecting...)</span>}
-    </div>
+      <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-current ${offline ? 'animate-pulse' : ''}`} />
+      <span className="truncate">{failover ? `${shortName} · failover` : shortName}</span>
+    </span>
   );
 }
 

@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 
+import { MachineBadge } from '@/modules/machine';
 import { useWeeklyUsage } from '@/modules/usage/hooks/useWeeklyUsage';
 import type { WeeklyUsageDay, WeeklyUsageGrouping } from '@/shared/types';
 
@@ -145,6 +146,7 @@ function WeeklyUsageBar() {
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-5 sm:flex-nowrap">
         <div className="order-1 flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 sm:flex-nowrap sm:whitespace-nowrap">
+          <MachineBadge />
           <span className="font-medium text-foreground">Weekly</span>
           <span className={aheadOfPace ? 'font-medium text-amber-500' : 'text-foreground'} title="Share of the weekly limit used">
             {hasUsage ? `${formatPct(usedPct)} used` : 'usage n/a'}
