@@ -6,12 +6,17 @@ import spawn from 'cross-spawn';
 
 import { projectsDb } from '@/modules/database/index.js';
 
-import { createTaskmasterRouter } from './taskmaster.routes.js';
+import { createTaskmasterWatcher } from './taskmaster-watcher.js';
+import { broadcastTaskMasterTasksUpdate, createTaskmasterRouter } from './taskmaster.routes.js';
 import { createTaskmasterService } from './taskmaster.service.js';
 
 const taskmasterService = createTaskmasterService({
   readTextFile: (filePath) => fsPromises.readFile(filePath, 'utf8'),
   getHomeDirectory: os.homedir,
+});
+
+const taskmasterWatcher = createTaskmasterWatcher({
+  onTasksChanged: (projectId) => broadcastTaskMasterTasksUpdate(projectId),
 });
 
 /** Used by the server entrypoint to mount authenticated TaskMaster endpoints. */
@@ -21,4 +26,5 @@ export const taskmasterRoutes = createTaskmasterRouter({
   spawnProcess: spawn,
   resolveProjectPathById: (projectId) => projectsDb.getProjectPathById(projectId),
   taskmasterService,
+  watchProjectTasks: (projectId, projectPath) => taskmasterWatcher.watchProject(projectId, projectPath),
 });

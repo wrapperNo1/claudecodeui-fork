@@ -25,6 +25,8 @@ type TaskmasterRouterDependencies = {
     spawnProcess: typeof import('cross-spawn').default;
     resolveProjectPathById(projectId: string): string | null;
     taskmasterService: ReturnType<typeof createTaskmasterService>;
+    /** Called when the panel reads a project's tasks, so later file edits reach it live. */
+    watchProjectTasks?(projectId: string, projectPath: string): void;
 };
 
 /**
@@ -58,7 +60,7 @@ function broadcastTaskMasterProjectUpdate(projectId, taskMasterData) {
     );
 }
 
-function broadcastTaskMasterTasksUpdate(projectId, tasksData) {
+export function broadcastTaskMasterTasksUpdate(projectId, tasksData?) {
     broadcastTaskMasterUpdate('taskmaster-tasks-updated', projectId, 'tasksData', tasksData);
 }
 
@@ -256,6 +258,10 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
 
             const taskMasterPath = path.join(projectPath, '.taskmaster');
             const tasksFilePath = path.join(taskMasterPath, 'tasks', 'tasks.json');
+
+            // Edits by chat sessions, the CLI or the MCP server bypass these routes;
+            // the watcher broadcasts them so the panel refreshes without a reload.
+            dependencies.watchProjectTasks?.(projectId, projectPath);
 
             // Check if tasks file exists
             try {
