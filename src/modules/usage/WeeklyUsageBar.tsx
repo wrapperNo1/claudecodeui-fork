@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { MachineBadge } from '@/modules/machine';
 import { useWeeklyUsage } from '@/modules/usage/hooks/useWeeklyUsage';
@@ -124,6 +124,39 @@ function WeeklyUsageBar() {
     return () => observer.disconnect();
   }, [barElement]);
 
+  // Phones: keep the toggle on row 1 when the stats leave room for it, otherwise put it beside the bar on row 2.
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const statsRef = useRef<HTMLDivElement | null>(null);
+  const toggleRef = useRef<HTMLDivElement | null>(null);
+  const [toggleOnFirstRow, setToggleOnFirstRow] = useState(true);
+  // Only used to re-render (and so re-measure) when the row is resized.
+  const [, setRowWidthPx] = useState(0);
+  const hasSnapshot = snapshot !== null;
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) {
+      return undefined;
+    }
+    const observer = new ResizeObserver(([entry]) => setRowWidthPx(entry.contentRect.width));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [hasSnapshot]);
+  // Runs after every render: the stats text changes with each reading, which a size observer would not report.
+  // No dependency list on purpose; the state only changes when the answer flips, so it cannot loop.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const stats = statsRef.current;
+    const toggle = toggleRef.current;
+    if (!row || !stats || !toggle) {
+      return;
+    }
+    const columnGapPx = parseFloat(getComputedStyle(row).columnGap) || 0;
+    // scrollWidth is the stats' natural one-line width, even while the column squeezes it.
+    const fits = stats.scrollWidth + columnGapPx + toggle.offsetWidth <= row.clientWidth;
+    setToggleOnFirstRow((current) => (current === fits ? current : fits));
+  });
+
   const days = useMemo(
     () => (snapshot ? (grouping === 'reset' ? snapshot.rollingDays : snapshot.calendarDays) : []),
     [snapshot, grouping],
@@ -157,8 +190,8 @@ function WeeklyUsageBar() {
       data-testid="weekly-usage-bar"
     >
       {/* Phone: stats fill row 1, the bar and the toggle share row 2. Desktop: stats | bar | toggle on one row. */}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-[11px] leading-5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3">
-        <div className="col-span-2 flex min-w-0 items-center gap-x-2 overflow-hidden whitespace-nowrap sm:col-span-1 sm:gap-x-3">
+      <div ref={rowRef} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-[11px] leading-5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3">
+        <div ref={statsRef} className={`${toggleOnFirstRow ? 'col-span-1' : 'col-span-2'} flex min-w-0 items-center gap-x-2 overflow-hidden whitespace-nowrap sm:col-span-1 sm:gap-x-3`}>
           <MachineBadge />
           <span className="hidden font-medium text-foreground sm:inline">Weekly</span>
           <span className={aheadOfPace ? 'font-medium text-amber-500' : 'text-foreground'} title="Share of the weekly limit used">
@@ -195,7 +228,7 @@ function WeeklyUsageBar() {
             </>
           )}
         </div>
-        <div className="relative col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
+        <div className={`relative ${toggleOnFirstRow ? 'col-span-2' : 'col-span-1'} col-start-1 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1`}>
         <div
           ref={setBarElement}
           className="relative h-3.5 overflow-hidden rounded-full bg-muted"
@@ -261,7 +294,7 @@ function WeeklyUsageBar() {
             </div>
           )}
         </div>
-        <div className="col-start-2 row-start-2 sm:col-start-3 sm:row-start-1">
+        <div ref={toggleRef} className={`col-start-2 ${toggleOnFirstRow ? 'row-start-1' : 'row-start-2'} sm:col-start-3 sm:row-start-1`}>
           <GroupingToggle grouping={grouping} onChange={setGrouping} />
         </div>
       </div>
