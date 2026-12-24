@@ -199,3 +199,57 @@ test('TaskMaster broadcasts reach only the tracked chat clients', async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('tasks route shows the tag selected in state.json, falling back to master', async () => {
+  const tasksJson = JSON.stringify({
+    master: { tasks: [{ id: 1, title: 'on master' }] },
+    'feature-x': { tasks: [{ id: 7, title: 'on feature-x' }] },
+  });
+  let stateJson: string | null = null;
+  const watched: string[] = [];
+  const router = createTaskmasterRouter({
+    fileSystem: {} as typeof import('node:fs'),
+    fileSystemPromises: {
+      access: async () => undefined,
+      readFile: async (filePath: string) => {
+        if (String(filePath).endsWith('tasks.json')) return tasksJson;
+        if (stateJson === null) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        return stateJson;
+      },
+    } as unknown as typeof import('node:fs/promises'),
+    spawnProcess: (() => { throw new Error('spawn should not run'); }) as unknown as
+      Parameters<typeof createTaskmasterRouter>[0]['spawnProcess'],
+    resolveProjectPathById: () => '/projects/p1',
+    taskmasterService: {
+      detectMcpServer: async () => ({ hasMCPServer: false, reason: 'Not configured', hasConfig: false }),
+    },
+    watchProjectTasks: (projectId) => { watched.push(projectId); },
+  });
+  const app = express().use('/api/taskmaster', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const read = async (): Promise<{ currentTag: string; tasks: Array<{ id: number }> }> => {
+    const address = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/taskmaster/tasks/p1`);
+    assert.equal(response.status, 200);
+    return response.json() as Promise<{ currentTag: string; tasks: Array<{ id: number }> }>;
+  };
+  try {
+    let body = await read();
+    assert.equal(body.currentTag, 'master');
+    assert.deepEqual(body.tasks.map((t) => t.id), [1]);
+
+    stateJson = JSON.stringify({ currentTag: 'feature-x' });
+    body = await read();
+    assert.equal(body.currentTag, 'feature-x');
+    assert.deepEqual(body.tasks.map((t) => t.id), [7]);
+
+    stateJson = JSON.stringify({ currentTag: 'deleted-tag' });
+    body = await read();
+    assert.equal(body.currentTag, 'master');
+    assert.deepEqual(body.tasks.map((t) => t.id), [1]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  assert.deepEqual(watched, ['p1', 'p1', 'p1']);
+});

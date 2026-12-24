@@ -64,6 +64,18 @@ export function broadcastTaskMasterTasksUpdate(projectId, tasksData?) {
     broadcastTaskMasterUpdate('taskmaster-tasks-updated', projectId, 'tasksData', tasksData);
 }
 
+/** Reads `currentTag` from `.taskmaster/state.json`, defaulting to 'master'. */
+async function readCurrentTag(taskMasterPath, readFile) {
+    try {
+        const state = JSON.parse(await readFile(path.join(taskMasterPath, 'state.json'), 'utf8'));
+        return typeof state?.currentTag === 'string' && state.currentTag.trim()
+            ? state.currentTag.trim()
+            : 'master';
+    } catch {
+        return 'master';
+    }
+}
+
 /**
  * Resolve the absolute project directory from a DB-assigned `projectId`.
  *
@@ -280,7 +292,9 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                 const tasksData = JSON.parse(tasksContent);
 
                 let tasks = [];
-                let currentTag = 'master';
+                // The CLI and MCP server act on the tag in state.json (`task-master use-tag`),
+                // so the panel shows the same one; 'master' when the state file is absent.
+                let currentTag = await readCurrentTag(taskMasterPath, (p, enc) => fsPromises.readFile(p, enc));
 
                 // Handle both tagged and legacy formats
                 if (Array.isArray(tasksData)) {
@@ -295,6 +309,7 @@ export function createTaskmasterRouter(dependencies: TaskmasterRouterDependencie
                         tasks = tasksData[currentTag].tasks;
                     } else if (tasksData.master && tasksData.master.tasks) {
                         tasks = tasksData.master.tasks;
+                        currentTag = 'master';
                     } else {
                         // Get tasks from first available tag
                         const firstTag = Object.keys(tasksData).find(key =>
