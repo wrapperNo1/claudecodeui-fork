@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 
 import { MachineBadge } from '@/modules/machine';
 import { useWeeklyUsage } from '@/modules/usage/hooks/useWeeklyUsage';
@@ -112,6 +112,18 @@ function WeeklyUsageBar() {
   // Segment whose full text is shown in the tooltip (hover on desktop, tap on touch screens).
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
+  // Width of the bar in pixels, so a segment only shows its number when the number fits inside it.
+  const [barElement, setBarElement] = useState<HTMLDivElement | null>(null);
+  const [barWidthPx, setBarWidthPx] = useState(0);
+  useEffect(() => {
+    if (!barElement) {
+      return undefined;
+    }
+    const observer = new ResizeObserver(([entry]) => setBarWidthPx(entry.contentRect.width));
+    observer.observe(barElement);
+    return () => observer.disconnect();
+  }, [barElement]);
+
   const days = useMemo(
     () => (snapshot ? (grouping === 'reset' ? snapshot.rollingDays : snapshot.calendarDays) : []),
     [snapshot, grouping],
@@ -144,10 +156,11 @@ function WeeklyUsageBar() {
       style={{ paddingTop: 'max(0.25rem, env(safe-area-inset-top))' }}
       data-testid="weekly-usage-bar"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-5 sm:flex-nowrap">
-        <div className="order-1 flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 sm:flex-nowrap sm:whitespace-nowrap">
+      {/* Phone: stats fill row 1, the bar and the toggle share row 2. Desktop: stats | bar | toggle on one row. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-[11px] leading-5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3">
+        <div className="col-span-2 flex min-w-0 items-center gap-x-2 overflow-hidden whitespace-nowrap sm:col-span-1 sm:gap-x-3">
           <MachineBadge />
-          <span className="font-medium text-foreground">Weekly</span>
+          <span className="hidden font-medium text-foreground sm:inline">Weekly</span>
           <span className={aheadOfPace ? 'font-medium text-amber-500' : 'text-foreground'} title="Share of the weekly limit used">
             {hasUsage ? `${formatPct(usedPct)} used` : 'usage n/a'}
           </span>
@@ -165,10 +178,12 @@ function WeeklyUsageBar() {
           {catchUpMs !== null ? (
             <>
               <span className="text-amber-500" title="Time until the elapsed share of the week reaches the used share, if you stop now">
-                catch-up {formatRemaining(catchUpMs)}
+                catch-up <span className="hidden sm:inline">{formatRemaining(catchUpMs)}</span>
+                <span className="sm:hidden">{formatRemaining(catchUpMs).split(' ')[0]}</span>
               </span>
               <span className="text-muted-foreground" title={`Weekly reset: ${resetFormat.format(snapshot.windowEndMs)}`}>
-                ({remaining} left)
+                <span className="hidden sm:inline">({remaining} left)</span>
+                <span className="sm:hidden">{remaining} left</span>
               </span>
             </>
           ) : (
@@ -176,13 +191,13 @@ function WeeklyUsageBar() {
               <span className="hidden text-muted-foreground sm:inline">
                 resets {resetFormat.format(snapshot.windowEndMs)} · ({remaining} left)
               </span>
-              <span className="text-muted-foreground sm:hidden">({remaining} left)</span>
+              <span className="text-muted-foreground sm:hidden">{remaining} left</span>
             </>
           )}
         </div>
-        {/* Desktop: the bar sits between the stats and the toggle; mobile: it wraps onto its own line. */}
-        <div className="relative order-3 w-full sm:order-2 sm:w-auto sm:min-w-0 sm:flex-1">
+        <div className="relative col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
         <div
+          ref={setBarElement}
           className="relative h-3.5 overflow-hidden rounded-full bg-muted"
           role="progressbar"
           aria-label="Weekly usage"
@@ -213,8 +228,8 @@ function WeeklyUsageBar() {
                       cursor: 'pointer',
                     }}
                   >
-                    {/* Narrow slices would clip the number, so only label slices of at least 3% of the limit. */}
-                    {share >= 3 ? formatPct(share) : null}
+                    {/* Only label a slice whose number fits; the tooltip still gives it on hover or tap. */}
+                    {(share / 100) * barWidthPx >= formatPct(share).length * 6 + 6 ? formatPct(share) : null}
                   </div>
                 );
               })}
@@ -246,7 +261,7 @@ function WeeklyUsageBar() {
             </div>
           )}
         </div>
-        <div className="order-2 ml-auto sm:order-3 sm:ml-0">
+        <div className="col-start-2 row-start-2 sm:col-start-3 sm:row-start-1">
           <GroupingToggle grouping={grouping} onChange={setGrouping} />
         </div>
       </div>
