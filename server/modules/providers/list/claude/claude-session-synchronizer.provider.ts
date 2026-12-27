@@ -17,12 +17,40 @@ type ParsedSession = {
   sessionId: string;
   projectPath: string;
   sessionName?: string;
-  /** Fork: time of the last transcript entry that is real activity (not a rename); used as the session's updated time. */
-  lastActivityAt?: string;
 };
 
 // How much of a transcript's end is searched for Claude's title rows.
 const PROVIDER_TITLE_TAIL_BYTES = 2 * 1024 * 1024;
+
+// How much of a transcript's end is searched for the last turn. The search
+// stops at the first turn it meets from the end, so this bounds the rare case
+// of a long run of rows that are not turns.
+const LAST_TURN_TAIL_BYTES = 512 * 1024;
+
+/**
+ * Reads the end of a transcript as whole rows, or undefined when the file is
+ * missing or unreadable. A transcript shorter than `tailBytes` is read in full.
+ */
+async function readTranscriptTail(filePath: string, tailBytes: number): Promise<string | undefined> {
+  try {
+    const handle = await open(filePath, 'r');
+    try {
+      const { size } = await handle.stat();
+      // One byte more than the tail: when that byte is a line break, the tail
+      // starts on a whole row, and the cut below keeps it.
+      const start = Math.max(0, size - tailBytes - 1);
+      const buffer = Buffer.alloc(size - start);
+      await handle.read(buffer, 0, buffer.length, start);
+      const content = buffer.toString('utf8');
+      // Drop what is left of the row the read started in.
+      return start > 0 ? content.slice(content.indexOf('\n') + 1) : content;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Session indexer for Claude transcript artifacts.
@@ -106,7 +134,10 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * answer and the write. Returns null, writing no session, when it is.
    */
   private async indexSession(parsed: ParsedSession, filePath: string): Promise<string | null> {
-    const timestamps = await readFileTimestamps(filePath);
+    const [timestamps, lastTurnAt] = await Promise.all([
+      readFileTimestamps(filePath),
+      this.readLastTurnTimestamp(filePath),
+    ]);
     if (this.skipRetiredTranscript(parsed.sessionId, filePath)) {
       return null;
     }
@@ -117,9 +148,53 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       parsed.projectPath,
       parsed.sessionName,
       timestamps.createdAt,
-      parsed.lastActivityAt ?? timestamps.updatedAt,
+      lastTurnAt ?? timestamps.updatedAt,
       filePath
     );
+  }
+
+  /**
+   * When the conversation last moved: the time of the last user or assistant
+   * row in the transcript, or undefined when its end holds none.
+   *
+   * The file's modification time is not that. A CLI that still has the session
+   * open keeps appending rows that are no part of the conversation (its cost,
+   * its permission mode, its owner) for hours after the last turn. Dating the
+   * session by the file moved a chat nobody had touched to the top of the
+   * sidebar, and could take it out of the archive.
+   */
+  private async readLastTurnTimestamp(filePath: string): Promise<string | undefined> {
+    const content = await readTranscriptTail(filePath, LAST_TURN_TAIL_BYTES);
+    if (!content) {
+      return undefined;
+    }
+
+    let lineEnd = content.length;
+    while (lineEnd > 0) {
+      const lineStart = content.lastIndexOf('\n', lineEnd - 1) + 1;
+      const line = content.slice(lineStart, lineEnd);
+      lineEnd = lineStart - 1;
+
+      // Cheap filter: the rows a CLI appends while idle carry no timestamp.
+      if (!line.includes('"timestamp"')) {
+        continue;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if ((data.type !== 'user' && data.type !== 'assistant') || data.isMeta === true) {
+        continue;
+      }
+      if (typeof data.timestamp === 'string' && !Number.isNaN(Date.parse(data.timestamp))) {
+        return data.timestamp;
+      }
+    }
+
+    return undefined;
   }
 
   /**
@@ -186,7 +261,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       if (providerTitle) {
         const sessionName = normalizeSessionName(providerTitle, 'Untitled Claude Session');
         sessionsDb.adoptProviderSessionTitle(existingSession.session_id, parsed.sessionId, sessionName);
-        return { ...parsed, lastActivityAt: titles.lastActivityAt, sessionName };
+        return { ...parsed, sessionName };
       }
     }
     // Fork: a manual rename recorded in the transcript (`custom-title`, written by Claude Code's /rename and by this
@@ -194,14 +269,12 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     if (titles.customTitle?.trim()) {
       return {
         ...parsed,
-        lastActivityAt: titles.lastActivityAt,
         sessionName: normalizeSessionName(titles.customTitle, 'Untitled Claude Session'),
       };
     }
     if (existingSessionName && existingSessionName !== 'Untitled Claude Session') {
       return {
         ...parsed,
-        lastActivityAt: titles.lastActivityAt,
         sessionName: normalizeSessionName(existingSessionName, 'Untitled Claude Session'),
       };
     }
@@ -213,7 +286,6 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
 
     return {
       ...parsed,
-      lastActivityAt: titles.lastActivityAt,
       sessionName: normalizeSessionName(sessionName, 'Untitled Claude Session'),
     };
   }
@@ -229,25 +301,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
    * shorter than the tail is read in full.
    */
   private async extractProviderTitle(filePath: string, sessionId: string): Promise<string | undefined> {
-    let content: string;
-    try {
-      const handle = await open(filePath, 'r');
-      try {
-        const { size } = await handle.stat();
-        // One byte more than the tail: when that byte is a line break, the tail
-        // starts on a whole row, and the cut below keeps it.
-        const start = Math.max(0, size - PROVIDER_TITLE_TAIL_BYTES - 1);
-        const buffer = Buffer.alloc(size - start);
-        await handle.read(buffer, 0, buffer.length, start);
-        content = buffer.toString('utf8');
-        if (start > 0) {
-          // Drop what is left of the row the read started in.
-          content = content.slice(content.indexOf('\n') + 1);
-        }
-      } finally {
-        await handle.close();
-      }
-    } catch {
+    const content = await readTranscriptTail(filePath, PROVIDER_TITLE_TAIL_BYTES);
+    if (content === undefined) {
       // Ignore missing/unreadable files so sync can continue.
       return undefined;
     }
@@ -293,7 +348,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
   private async readSessionTitles(
     filePath: string,
     sessionId: string
-  ): Promise<{ customTitle?: string; aiTitle?: string; lastPrompt?: string; lastActivityAt?: string }> {
+  ): Promise<{ customTitle?: string; aiTitle?: string; lastPrompt?: string }> {
     try {
       const content = await readFile(filePath, 'utf8');
       const lines = content.split(/\r?\n/);
@@ -301,7 +356,6 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       let foundCustomTitle: string | undefined;
       let foundAiTitle: string | undefined;
       let foundLastPrompt: string | undefined;
-      let lastActivityMs: number | undefined;
 
       for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index]?.trim();
@@ -319,14 +373,6 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         const data = parsed as Record<string, unknown>;
         const eventType = typeof data.type === 'string' ? data.type : undefined;
         const eventSessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
-
-        // A rename (custom-title) is not activity: it must not move the session up the newest-first list.
-        if (eventType !== 'custom-title' && typeof data.timestamp === 'string') {
-          const ms = Date.parse(data.timestamp);
-          if (Number.isFinite(ms) && (lastActivityMs === undefined || ms > lastActivityMs)) {
-            lastActivityMs = ms;
-          }
-        }
 
         if (eventSessionId !== sessionId) {
           continue;
@@ -354,7 +400,6 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         customTitle: foundCustomTitle,
         aiTitle: foundAiTitle,
         lastPrompt: foundLastPrompt,
-        lastActivityAt: lastActivityMs === undefined ? undefined : new Date(lastActivityMs).toISOString(),
       };
     } catch {
       // Ignore missing/unreadable files so sync can continue.
