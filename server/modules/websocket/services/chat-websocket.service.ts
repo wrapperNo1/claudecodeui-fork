@@ -693,7 +693,13 @@ async function handleChatSteer(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
-  const steered = run?.status === 'running'
+  // Fork: a process held for background work takes the message too, after its turn completed.
+  const canSteer = run && (run.status === 'running' || dependencies.runtime.hasBackgroundWork(sessionId));
+  // Fork: this socket may not be watching the completed run yet; its reply must reach it.
+  if (canSteer) {
+    chatRunRegistry.attachConnection(sessionId, ws);
+  }
+  const steered = canSteer
     ? await dependencies.runtime.steer(provider, sessionId, content, {
       images: attachments.filter(isImageAttachmentDescriptor),
       files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),

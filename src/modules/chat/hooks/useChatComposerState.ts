@@ -1262,7 +1262,10 @@ export function useChatComposerState({
       // A turn is already in flight: stash this message instead of sending it.
       // Upload attached files now so the queued record contains durable image
       // descriptors that can be sent even if another session is open later.
-      if (isLoading) {
+      // Fork: Steer is also offered while only background work runs.
+      const steersOverBackground = submitOptions?.steerIntoTurn === true
+        && Boolean(sessionKey && processingSessionsRef.current?.get(sessionKey)?.background);
+      if (isLoading || steersOverBackground) {
         // A run can restart in the tiny gap between scheduling and flushing a
         // queued submission. Put the same durable draft back without uploading
         // its files again.

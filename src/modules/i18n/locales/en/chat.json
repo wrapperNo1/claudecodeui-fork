@@ -298,7 +298,8 @@
     },
     "steer": {
       "label": "Steer",
-      "description": "Send into this turn; read at the next tool call"
+      "description": "Send into this turn; read at the next tool call",
+      "descriptionBackground": "Send now; the background work keeps running"
     },
     "sideQuestion": {
       "label": "Side question",

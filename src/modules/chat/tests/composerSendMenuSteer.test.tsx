@@ -9,8 +9,8 @@ import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
 /**
  * The send menu's Steer row: while a turn is written, a provider that can take
  * a message into the running turn gets a row for it right under Queue. It is
- * gated by the capability like the side-question row, and only a turn being
- * written has anything to steer — background-only work does not.
+ * gated by the capability like the side-question row, and is offered while
+ * background-only work runs too, since its process still reads messages.
  */
 
 const renderMenu = (
@@ -66,10 +66,12 @@ test('a provider that cannot steer gets no Steer row', () => {
   assert.deepEqual(labels(open()), ['Queue', 'Side question', 'Stop']);
 });
 
-test('background-only work has no turn to steer, so the row is left out', () => {
+test('background-only work offers Steer too, saying the work keeps running', () => {
   renderMenu('background');
+  const menu = open();
 
-  assert.deepEqual(labels(open()), ['Queue', 'Side question', 'Send anyway']);
+  assert.deepEqual(labels(menu), ['Queue', 'Steer', 'Side question', 'Send anyway']);
+  assert.match(row(menu, 'Steer').textContent ?? '', /the background work keeps running/);
 });
 
 test('without input, Steer is disabled like Queue', () => {

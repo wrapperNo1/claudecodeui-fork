@@ -55,7 +55,7 @@ const fakeServer = async (url: RequestInfo | URL, init?: RequestInit): Promise<R
 
 type Props = { isLoading: boolean; supportsSteering: boolean };
 
-const render = (initialProps: Partial<Props> = {}) => {
+const render = (initialProps: Partial<Props> = {}, backgroundOnly = false) => {
   const sent: Array<Record<string, unknown>> = [];
   const view = renderHook(
     ({ isLoading, supportsSteering }: Props) => useChatComposerState({
@@ -73,6 +73,9 @@ const render = (initialProps: Partial<Props> = {}) => {
       tokenBudget: null,
       sendMessage: (message) => { sent.push(message as Record<string, unknown>); },
       supportsSteering,
+      processingSessions: new Map(backgroundOnly
+        ? [['session-1', { statusText: null, canInterrupt: false, startedAt: 1, background: true }]]
+        : []),
       scrollToBottom: () => undefined,
       addMessage: () => undefined,
       setIsUserScrolledUp: () => undefined,
@@ -239,4 +242,13 @@ test('Steer chosen just as the turn ended sends the message as the next turn', a
 
   assert.equal(steerFrames(sent).length, 0);
   assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 1);
+});
+
+test('Steer while only background work runs sends into the session, without the send-anyway dialog', async () => {
+  const { view, sent } = render({ isLoading: false }, true);
+
+  await steer(view, 'run a different test first');
+
+  assert.deepEqual(steerFrames(sent).map((frame) => frame.content), ['run a different test first']);
+  assert.equal(sent.filter((frame) => frame.type === 'chat.send').length, 0, 'no new turn replaces the background work');
 });

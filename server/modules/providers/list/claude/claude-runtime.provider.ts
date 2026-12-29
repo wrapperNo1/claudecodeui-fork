@@ -159,6 +159,10 @@ const TOOL_APPROVAL_TIMEOUT_MS = parseInt(process.env.CLAUDE_TOOL_APPROVAL_TIMEO
 // forever. The timer resets on every message, so it measures silence, not total time.
 const BG_WAIT_CEILING_MS = 30 * 60 * 1000;
 
+// Fork: how long a silent process is held for background work. Longer than the 2 h a
+// background command may run, so a long wait is not cut short and can still be steered.
+const BG_HOLD_CEILING_MS = 135 * 60 * 1000;
+
 // How long a turn that ended with steered messages still unread waits for the
 // follow-up turn the CLI runs them in, before giving up and ending the run.
 // That turn normally starts within milliseconds of the `result`; this only
@@ -1301,10 +1305,12 @@ async function queryClaudeSDK(
       clearTimeout(idleReleaseTimer);
       idleReleaseTimer = null;
     }
+    // Fork: a hold kept only for a side question retains the shorter ceiling.
+    const awaitsSideQuestion = Boolean(sessionKey() && getSession(sessionKey()!)?.pendingNativeSideQuestions);
     idleReleaseTimer = setTimeout(() => {
       idleReleaseTimer = null;
       maybeReleasePromptStream(true);
-    }, BG_WAIT_CEILING_MS);
+    }, heldForBackgroundWork && !awaitsSideQuestion ? BG_HOLD_CEILING_MS : BG_WAIT_CEILING_MS);
     // Never let the hold keep the server process alive on its own.
     idleReleaseTimer?.unref?.();
   };
@@ -1316,15 +1322,29 @@ async function queryClaudeSDK(
   // Delivers a message into this run while its turn is going. Priority `next`
   // makes the CLI read it at the next tool-call boundary, without stopping the
   // turn; a turn that ends before one runs it as a follow-up turn instead.
-  // Refused once the turn has been reported complete: the client then sends
-  // it as an ordinary new turn.
+  // Fork: a process held for background work takes it too, as a turn of its
+  // own, with the work left running. Otherwise refused once the turn has been
+  // reported complete: the client then sends it as an ordinary new turn.
+  // Fork: marks the run as running again for a turn that starts after it reported complete.
+  const reopenForFollowUp = (): boolean => {
+    if ((queryInstance && supersededInstances.has(queryInstance)) || !ws.reopenRun?.()) {
+      return false;
+    }
+    turnCompleteSent = false;
+    followUpTurn = true;
+    ws.send(createNormalizedMessage({ kind: 'status', text: 'Working alongside background work', canInterrupt: true, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+    return true;
+  };
+
+  // Writes one more message into the held stream.
   const steerIntoTurn: SteerInput = async ({ command: steerCommand, images, files, messageId }) => {
-    if (turnCompleteSent) {
+    const isClosed = () => turnCompleteSent && !heldForBackgroundWork;
+    if (isClosed()) {
       return false;
     }
     const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
     // Reading attachments takes a moment; the turn may have ended meanwhile.
-    if (turnCompleteSent || !steerMessage) {
+    if (isClosed() || !steerMessage) {
       return false;
     }
     pendingSteerIds.add(messageId);
@@ -1333,6 +1353,10 @@ async function queryClaudeSDK(
     if (!pushed) {
       pendingSteerIds.delete(messageId);
       steeredMessageIds.delete(messageId);
+    } else if (turnCompleteSent && reopenForFollowUp()) {
+      // Fork: a wait that reports no task events is only known from the turn
+      // that started it, so this reply must not let go of the process.
+      backgroundWorkPending = true;
     }
     return pushed;
   };
@@ -1808,16 +1832,8 @@ async function queryClaudeSDK(
 
       // Fork: every turn opens with `init`. One after the run reported complete
       // is the CLI working on its own, so the run is running again.
-      if (
-        turnCompleteSent
-        && message.type === 'system'
-        && message.subtype === 'init'
-        && !supersededInstances.has(queryInstance)
-        && ws.reopenRun?.()
-      ) {
-        turnCompleteSent = false;
-        followUpTurn = true;
-        ws.send(createNormalizedMessage({ kind: 'status', text: 'Processing background results', canInterrupt: true, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      if (turnCompleteSent && message.type === 'system' && message.subtype === 'init') {
+        reopenForFollowUp();
       }
 
       if (message.type === 'result') {

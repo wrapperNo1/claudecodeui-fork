@@ -49,7 +49,6 @@ test('a turn the CLI starts after the run completed can be steered and completes
   emit({ type: 'assistant', session_id: 'native-follow-up', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { run_in_background: true } }] } });
   emit({ type: 'result', session_id: 'native-follow-up' });
   await waitFor(() => !chatRunRegistry.isProcessing('app-follow-up'));
-  assert.equal(await steerClaudeSDKSession('app-follow-up', 'too late'), false);
 
   emit({ type: 'system', subtype: 'init', session_id: 'native-follow-up' });
   await waitFor(() => chatRunRegistry.isProcessing('app-follow-up'));
@@ -63,5 +62,56 @@ test('a turn the CLI starts after the run completed can be steered and completes
   await done;
 
   assert.equal(sent.filter((kind) => kind === 'complete').length, 2);
+  chatRunRegistry.clearAll();
+});
+
+test('a process held for background work takes a steer and stays held after replying', async () => {
+  const queue: Array<Record<string, unknown> | null> = [];
+  let wake: () => void = () => {};
+  const emit = (message: Record<string, unknown> | null): void => { queue.push(message); wake(); };
+  const read: unknown[] = [];
+  let released = false;
+
+  const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt }) => {
+    void (async () => {
+      for await (const message of prompt as AsyncIterable<unknown>) read.push(message);
+      released = true;
+    })();
+    const iterator = (async function* () {
+      for (;;) {
+        if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve; });
+        const next = queue.shift();
+        if (!next) return;
+        yield next;
+      }
+    })();
+    return Object.assign(iterator, { interrupt: async () => {} }) as unknown as ReturnType<NonNullable<ProviderRuntimeContext['createQuery']>>;
+  };
+
+  const run = chatRunRegistry.startRun({ appSessionId: 'app-bg-steer', provider: 'claude', providerSessionId: 'native-bg-steer', connection: null, userId: null });
+  assert.ok(run);
+  const done = queryClaudeSDK('hi', { sessionId: 'app-bg-steer' }, run.writer, {
+    createQuery,
+    resolveProviderSessionId: () => 'native-bg-steer',
+    resolveResumeModel: async (_sessionId, model) => model ?? undefined,
+    getProviderModels: async () => CLAUDE_PREDEFINED_MODELS,
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  });
+  emit({ type: 'assistant', session_id: 'native-bg-steer', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { run_in_background: true } }] } });
+  emit({ type: 'result', session_id: 'native-bg-steer' });
+  await waitFor(() => !chatRunRegistry.isProcessing('app-bg-steer'));
+
+  assert.equal(await steerClaudeSDKSession('app-bg-steer', 'change the plan', { messageId: 'm1' }), true);
+  assert.equal(chatRunRegistry.isProcessing('app-bg-steer'), true);
+  await waitFor(() => read.length === 2);
+
+  emit({ type: 'system', subtype: 'init', session_id: 'native-bg-steer' });
+  emit({ type: 'result', session_id: 'native-bg-steer' });
+  await waitFor(() => !chatRunRegistry.isProcessing('app-bg-steer'));
+  assert.equal(released, false, 'the background work still holds the process');
+
+  emit(null);
+  await done;
   chatRunRegistry.clearAll();
 });

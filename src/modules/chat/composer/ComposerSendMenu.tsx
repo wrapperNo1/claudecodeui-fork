@@ -121,7 +121,7 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
             trailing={queueShortcut ? <ShortcutHint>{queueShortcut}</ShortcutHint> : undefined}
             onSelect={() => select('queue')}
           />
-          {state === 'responding' && supportsSteering && (
+          {supportsSteering && (
             // Right under Queue: both send the message to this session, and
             // differ only in when it is read. The first row stays Queue, so a
             // tap that lands early still does the safe thing.
@@ -130,7 +130,9 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
               isSelected={false}
               role="menuitem"
               label={t('sendMenu.steer.label', { defaultValue: 'Steer' })}
-              description={t('sendMenu.steer.description', { defaultValue: 'Send into this turn; read at the next tool call' })}
+              description={state === 'responding'
+                ? t('sendMenu.steer.description', { defaultValue: 'Send into this turn; read at the next tool call' })
+                : t('sendMenu.steer.descriptionBackground', { defaultValue: 'Send now; the background work keeps running' })}
               onSelect={() => select('steer')}
             />
           )}
