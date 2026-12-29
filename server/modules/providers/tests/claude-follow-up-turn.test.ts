@@ -115,3 +115,60 @@ test('a process held for background work takes a steer and stays held after repl
   await done;
   chatRunRegistry.clearAll();
 });
+
+test('a task stopped during a steered reply leaves the process open until the reply ends', async () => {
+  const queue: Array<Record<string, unknown> | null> = [];
+  let wake: () => void = () => {};
+  const emit = (message: Record<string, unknown> | null): void => { queue.push(message); wake(); };
+  const read: unknown[] = [];
+  let released = false;
+
+  const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt }) => {
+    void (async () => {
+      for await (const message of prompt as AsyncIterable<unknown>) read.push(message);
+      released = true;
+    })();
+    const iterator = (async function* () {
+      for (;;) {
+        if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve; });
+        const next = queue.shift();
+        if (!next) return;
+        yield next;
+      }
+    })();
+    return Object.assign(iterator, { interrupt: async () => {} }) as unknown as ReturnType<NonNullable<ProviderRuntimeContext['createQuery']>>;
+  };
+
+  const run = chatRunRegistry.startRun({ appSessionId: 'app-bg-stop', provider: 'claude', providerSessionId: 'native-bg-stop', connection: null, userId: null });
+  assert.ok(run);
+  const done = queryClaudeSDK('hi', { sessionId: 'app-bg-stop' }, run.writer, {
+    createQuery,
+    resolveProviderSessionId: () => 'native-bg-stop',
+    resolveResumeModel: async (_sessionId, model) => model ?? undefined,
+    getProviderModels: async () => CLAUDE_PREDEFINED_MODELS,
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  });
+  emit({ type: 'system', subtype: 'task_started', task_id: 'task-1', tool_use_id: 't', task_type: 'local_bash', description: 'wait', session_id: 'native-bg-stop' });
+  emit({ type: 'result', session_id: 'native-bg-stop' });
+  await waitFor(() => !chatRunRegistry.isProcessing('app-bg-stop'));
+
+  assert.equal(await steerClaudeSDKSession('app-bg-stop', 'change the plan', { messageId: 'm1' }), true);
+  assert.equal(chatRunRegistry.isProcessing('app-bg-stop'), true);
+  await waitFor(() => read.length === 2);
+
+  emit({ type: 'system', subtype: 'init', session_id: 'native-bg-stop' });
+  emit({ type: 'system', subtype: 'task_notification', task_id: 'task-1', tool_use_id: 't', status: 'stopped', summary: 'stopped', output_file: '', session_id: 'native-bg-stop' });
+  // A marker row behind the notification: once it is consumed, the notification has been handled.
+  emit({ type: 'system', subtype: 'status', session_id: 'native-bg-stop' });
+  await waitFor(() => queue.length === 0);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(released, false, 'the reply is still being written');
+
+  emit({ type: 'result', session_id: 'native-bg-stop' });
+  await waitFor(() => released);
+
+  emit(null);
+  await done;
+  chatRunRegistry.clearAll();
+});

@@ -1826,8 +1826,14 @@ async function queryClaudeSDK(
         && message.status === 'stopped'
         && !backgroundWork.hasOutstanding(sessionKey()!)
       ) {
-        heldForBackgroundWork = false;
-        maybeReleasePromptStream();
+        // Fork: a turn being written may have stopped the task to start another, and closing
+        // stdin now would shut the process to further messages. Its `result` decides instead.
+        if (turnCompleteSent) {
+          heldForBackgroundWork = false;
+          maybeReleasePromptStream();
+        } else {
+          sawTaskEventThisTurn = true;
+        }
       }
 
       // Fork: every turn opens with `init`. One after the run reported complete
