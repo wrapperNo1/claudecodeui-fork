@@ -177,6 +177,29 @@ function notifyRunSettled(appSessionId: string): void {
 }
 
 /**
+ * Fork: puts a completed run back to running while its process works through a
+ * follow-up turn (a background task reporting in), so it can be steered and
+ * stopped, and a new send waits instead of starting a second process.
+ *
+ * Refused once a newer run has taken the session.
+ */
+function reopenRun(run: ChatRun): boolean {
+  const current = runs.get(run.appSessionId);
+  if (current && current !== run) {
+    return false;
+  }
+
+  run.status = 'running';
+  run.startedAt = Date.now();
+  run.completedAt = null;
+  // The finished turn is in the transcript by now; replaying it, `complete`
+  // included, would show it twice and mark the new turn idle.
+  run.events = [];
+  runs.set(run.appSessionId, run);
+  return true;
+}
+
+/**
  * Records the provider-native session id for a run and persists the
  * app-id-to-provider-id mapping so history fetches and future resumes can
  * address the provider transcript.
@@ -274,6 +297,7 @@ export const chatRunRegistry = {
         recordProviderSessionId(run, providerSessionId);
       },
       decorateOutboundEvent: (message) => decorateAndRecordEvent(run, message),
+      onReopen: () => reopenRun(run),
     });
 
     runs.set(input.appSessionId, run);

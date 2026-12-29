@@ -64,7 +64,7 @@ const notificationEvent = createNotificationEvent as (event: AnyRecord) => unkno
 type ClaudeQuery = ReturnType<NonNullable<ProviderRuntimeContext['createQuery']>>;
 
 /** The run's writer: the WebSocket writer adds a socket swap for reconnects. */
-type ClaudeRuntimeWriter = ProviderRuntimeWriter & { updateWebSocket?(rawWs: unknown): void };
+type ClaudeRuntimeWriter = ProviderRuntimeWriter & { updateWebSocket?(rawWs: unknown): void; reopenRun?(): boolean };
 
 type ActiveSession = {
   instance: ClaudeQuery;
@@ -1212,6 +1212,8 @@ async function queryClaudeSDK(
   // The client is told the turn is over as soon as `result` lands, even though
   // the process lingers, so the UI never waits out the idle hold.
   let turnCompleteSent = false;
+  // Fork: set while the run is reopened for a turn the CLI started by itself.
+  let followUpTurn = false;
   // Set when a turn starts background work, cleared when the next `result`
   // arrives — only turns with work still outstanding hold their process open.
   let backgroundWorkPending = false;
@@ -1590,13 +1592,23 @@ async function queryClaudeSDK(
       if (!turnCompleteSent && !abortPending) {
         turnCompleteSent = true;
         ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 0 }));
-        notifyRunStopped({
-          userId: ws?.userId || null,
-          provider: 'claude',
-          sessionId: sessionId || capturedSessionId || null,
-          sessionName: sessionSummary,
-          stopReason: 'completed'
-        });
+        // Fork: a follow-up turn is background work reporting, not the user's run ending.
+        if (!followUpTurn) {
+          notifyRunStopped({
+            userId: ws?.userId || null,
+            provider: 'claude',
+            sessionId: sessionId || capturedSessionId || null,
+            sessionName: sessionSummary,
+            stopReason: 'completed'
+          });
+        } else if (heldForBackgroundWork && !stillOutstanding) {
+          notifyBackgroundWorkCompleted({
+            userId: ws?.userId || null,
+            provider: 'claude',
+            sessionId: sessionId || capturedSessionId || null,
+            sessionName: sessionSummary
+          });
+        }
       } else if (heldForBackgroundWork && !abortPending && !stillOutstanding) {
         // A result after the turn already reported complete means the work we
         // held the process open for has finished and pushed a follow-up turn
@@ -1792,6 +1804,20 @@ async function queryClaudeSDK(
       ) {
         heldForBackgroundWork = false;
         maybeReleasePromptStream();
+      }
+
+      // Fork: every turn opens with `init`. One after the run reported complete
+      // is the CLI working on its own, so the run is running again.
+      if (
+        turnCompleteSent
+        && message.type === 'system'
+        && message.subtype === 'init'
+        && !supersededInstances.has(queryInstance)
+        && ws.reopenRun?.()
+      ) {
+        turnCompleteSent = false;
+        followUpTurn = true;
+        ws.send(createNormalizedMessage({ kind: 'status', text: 'Processing background results', canInterrupt: true, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       }
 
       if (message.type === 'result') {

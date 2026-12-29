@@ -25,6 +25,8 @@ type ChatSessionWriterOptions = {
    * `complete` after an abort already completed the run).
    */
   decorateOutboundEvent: (message: NormalizedMessage) => NormalizedMessage | null;
+  /** Fork: marks a completed run as running again; false when it can no longer be. */
+  onReopen: () => boolean;
 };
 
 /**
@@ -138,6 +140,11 @@ export class ChatSessionWriter {
    */
   updateWebSocket(newConnection: RealtimeClientConnection): void {
     this.connections.add(newConnection);
+  }
+
+  /** Fork: for a turn the CLI starts by itself after the run reported complete. */
+  reopenRun(): boolean {
+    return this.options.onReopen();
   }
 
   setSessionId(sessionId: string): void {
