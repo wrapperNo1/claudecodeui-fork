@@ -25,6 +25,7 @@ import {
   buildClaudeUserContent,
   normalizeImageDescriptors
 } from '@/shared/image-attachments.js';
+import { endRuns, trackRun } from '@/modules/providers/list/claude/claude-live-runs.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT
@@ -1238,7 +1239,12 @@ async function queryClaudeSDK(
   // open, so held runs cannot stack up across a conversation.
   if (sessionKey()) {
     releaseHeldSession(sessionKey()!);
+    // Fork: no earlier process may still be working on this session when this run resumes it.
+    await endRuns(sessionKey()!);
+    abortedSessionIds.delete(sessionKey()!);
   }
+  // Fork: reports this run's process as gone.
+  let markExited: () => void = () => {};
 
   // Closes the held stdin, going through the activeSessions entry so
   // `inputReleased` is set accurately for `askSideQuestion`'s own check —
@@ -1560,6 +1566,19 @@ async function queryClaudeSDK(
     // Track the query instance for abort capability
     if (sessionKey()) {
       addSession(sessionKey()!, queryInstance, ws, releasePromptStream, steerIntoTurn);
+      // Only a query with a process behind it (the SDK's own) has `close`.
+      const trackedInstance = queryInstance as ClaudeQuery & { close?: () => void };
+      if (typeof trackedInstance.close === 'function') markExited = trackRun(sessionKey()!, {
+        stop: () => {
+          // A stopped run keeps its own abort flag; only a replaced one goes silent.
+          if (!abortedSessionIds.has(sessionKey())) {
+            supersededInstances.add(trackedInstance);
+          }
+          Promise.resolve(trackedInstance.interrupt()).catch(() => {});
+          releasePromptStream();
+        },
+        kill: () => trackedInstance.close?.(),
+      });
     }
 
     // Settles a turn whose `result` has arrived: tells the client the turn is
@@ -1887,6 +1906,7 @@ async function queryClaudeSDK(
       steerFollowUpTimer = null;
     }
     releasePromptStream();
+    markExited();
   }
 }
 
@@ -1922,6 +1942,9 @@ async function abortClaudeSDKSession(sessionId: string) {
 
     // Clean up session
     removeSession(sessionId);
+
+    // Fork: the interrupt ends only the current turn, so make sure the process goes too.
+    void endRuns(sessionId);
 
     return true;
   } catch (error) {
