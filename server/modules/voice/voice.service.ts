@@ -1,5 +1,6 @@
 import type {
   VoiceAudioUpload,
+  VoiceLiveSession,
   VoiceRequestOverrides,
   VoiceService,
   VoiceServiceResult,
@@ -14,6 +15,12 @@ type VoiceServiceDependencies = {
     ttsModel: string;
     ttsVoice: string;
   };
+  /** Gemini transcription (live and recorded); absent when no key file is configured. */
+  gemini?: {
+    languageCodes: string[];
+    readApiKey(): Promise<string>;
+    readVocabulary(): Promise<string[]>;
+  };
   timeoutMs: number;
   fetchBackend(url: string, options: RequestInit): Promise<Response>;
 };
@@ -21,6 +28,42 @@ type VoiceServiceDependencies = {
 type ResolvedVoiceConfig = VoiceServiceDependencies['defaults'] & {
   ttsFormat: string;
 };
+
+const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const GEMINI_LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
+const GEMINI_FILE_MODEL = 'models/gemini-transcribe-1';
+const GEMINI_LIVE_MODEL = 'models/gemini-transcribe-live-1';
+// Google closes a live session after 10 minutes; the token must outlast one.
+const LIVE_TOKEN_LIFETIME_MS = 15 * 60_000;
+const LIVE_TOKEN_TIMEOUT_MS = 8_000;
+const FILE_TRANSCRIPTION_TIMEOUT_MS = 30_000;
+const MAX_VOCABULARY_TERMS = 1_000;
+
+type GeminiFileResponse = {
+  candidates?: { content?: { parts?: { text?: string }[] } }[];
+};
+
+function buildTranscriptionConfig(languageCodes: string[], vocabulary: string[]): Record<string, unknown> {
+  return {
+    languageCodes,
+    // Not SMART: it treats phrases such as "scratch that" as editing commands
+    // and silently drops them, which loses instructions meant for the agent.
+    mode: 'VERBATIM',
+    ...(vocabulary.length > 0
+      ? { customVocabulary: vocabulary.slice(0, MAX_VOCABULARY_TERMS) }
+      : {}),
+  };
+}
+
+function buildLiveSetup(languageCodes: string[], vocabulary: string[]): Record<string, unknown> {
+  return {
+    model: GEMINI_LIVE_MODEL,
+    generationConfig: { responseModalities: ['TEXT'] },
+    inputAudioTranscription: buildTranscriptionConfig(languageCodes, vocabulary),
+    // The mic button marks the start and end of speech, so pauses never end a turn.
+    realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
+  };
+}
 
 function resolveVoiceConfig(
   defaults: VoiceServiceDependencies['defaults'],
@@ -73,7 +116,7 @@ function backendFailure(status: number, responseText?: string): VoiceServiceResu
 }
 
 function unreachableBackendFailure(error: unknown, timeoutMs: number): VoiceServiceResult<never> {
-  if (error instanceof Error && error.name === 'AbortError') {
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
     return {
       ok: false,
       status: 504,
@@ -114,10 +157,94 @@ function createTranscriptionFormData(audio: VoiceAudioUpload, sttModel: string):
  * required so the service never reads globals or creates production defaults.
  */
 export function createVoiceService(dependencies: VoiceServiceDependencies): VoiceService {
+  /** Transcribes a recording with Gemini. Null means "not available, use the voice backend". */
+  async function transcribeWithGemini(audio: VoiceAudioUpload): Promise<string | null> {
+    const { gemini } = dependencies;
+    if (!gemini) return null;
+    try {
+      const [apiKey, vocabulary] = await Promise.all([gemini.readApiKey(), gemini.readVocabulary()]);
+      if (!apiKey) return null;
+      const response = await dependencies.fetchBackend(`${GEMINI_API_URL}/${GEMINI_FILE_MODEL}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [{
+              inlineData: {
+                // Browsers add the codec ("audio/webm;codecs=opus"); Gemini wants the bare type.
+                mimeType: audio.mimeType.split(';')[0],
+                data: audio.bytes.toString('base64'),
+              },
+            }],
+          }],
+          generationConfig: {
+            audioTranscriptionConfig: buildTranscriptionConfig(gemini.languageCodes, vocabulary),
+          },
+        }),
+        signal: AbortSignal.timeout(FILE_TRANSCRIPTION_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const parts = ((await response.json()) as GeminiFileResponse).candidates?.[0]?.content?.parts ?? [];
+      // An empty answer goes to the voice backend too: it may be silence, or a refusal.
+      return parts.map((part) => part.text ?? '').join('').trim() || null;
+    } catch (error) {
+      console.warn('[voice] Gemini transcription failed, using the voice backend:', error instanceof Error ? error.message : error);
+      return null;
+    }
+  }
+
   return {
     getHealth: () => ({ configured: Boolean(dependencies.defaults.baseUrl) }),
 
+    async createLiveSession() {
+      const { gemini } = dependencies;
+      if (!gemini) {
+        return { ok: false, status: 404, error: 'Live transcription is not configured' };
+      }
+
+      try {
+        const [apiKey, vocabulary] = await Promise.all([gemini.readApiKey(), gemini.readVocabulary()]);
+        if (!apiKey) {
+          return { ok: false, status: 404, error: 'Live transcription is not configured' };
+        }
+
+        const setup = buildLiveSetup(gemini.languageCodes, vocabulary);
+        const response = await dependencies.fetchBackend(`${GEMINI_API_URL}/auth_tokens`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            uses: 1,
+            expireTime: new Date(Date.now() + LIVE_TOKEN_LIFETIME_MS).toISOString(),
+            bidiGenerateContentSetup: setup,
+          }),
+          signal: AbortSignal.timeout(LIVE_TOKEN_TIMEOUT_MS),
+        });
+        const responseText = await response.text();
+        if (!response.ok) {
+          return backendFailure(response.status, responseText);
+        }
+
+        const token = (JSON.parse(responseText) as { name?: unknown }).name;
+        if (typeof token !== 'string' || !token) {
+          return { ok: false, status: 502, error: 'Gemini returned no session token' };
+        }
+        const value: VoiceLiveSession = {
+          websocketUrl: `${GEMINI_LIVE_URL}?access_token=${encodeURIComponent(token)}`,
+          setup,
+        };
+        return { ok: true, value };
+      } catch (error) {
+        return unreachableBackendFailure(error, LIVE_TOKEN_TIMEOUT_MS);
+      }
+    },
+
     async transcribe(input) {
+      const geminiText = await transcribeWithGemini(input.audio);
+      if (geminiText) {
+        return { ok: true, value: { text: geminiText } };
+      }
+
       const config = resolveVoiceConfig(dependencies.defaults, input.overrides);
       const configurationFailure = validateConfiguredBackend(config);
       if (configurationFailure) {

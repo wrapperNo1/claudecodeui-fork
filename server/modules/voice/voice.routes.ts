@@ -50,6 +50,17 @@ export function createVoiceRouter(dependencies: VoiceRouterDependencies): expres
     response.json(dependencies.voiceService.getHealth());
   });
 
+  router.post('/live-session', asyncHandler(async (_request, response) => {
+    const result = await dependencies.voiceService.createLiveSession();
+    if (sendFailure(response, result)) {
+      return;
+    }
+
+    // The URL embeds a usable token.
+    response.setHeader('Cache-Control', 'no-store');
+    response.json(result.value);
+  }));
+
   router.post('/transcribe', (request, response, next) => {
     dependencies.parseAudioUpload(request, response, (uploadError?: unknown) => {
       if (uploadError) {

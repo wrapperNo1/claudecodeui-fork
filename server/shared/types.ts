@@ -1855,6 +1855,18 @@ export type VoiceServiceResult<TValue> =
   | { ok: false; status: number; error: string };
 
 /**
+ * One browser-to-Gemini live transcription session.
+ *
+ * `websocketUrl` carries a single-use, short-lived token, so the browser can
+ * stream audio straight to Google without ever seeing the API key. `setup` is
+ * the first message the browser must send; the token is locked to it.
+ */
+export type VoiceLiveSession = {
+  websocketUrl: string;
+  setup: Record<string, unknown>;
+};
+
+/**
  * Complete application-service surface consumed by the Voice HTTP router.
  *
  * The composition root supplies a concrete implementation with environment
@@ -1863,6 +1875,7 @@ export type VoiceServiceResult<TValue> =
  */
 export type VoiceService = {
   getHealth(): { configured: boolean };
+  createLiveSession(): Promise<VoiceServiceResult<VoiceLiveSession>>;
   transcribe(input: {
     audio: VoiceAudioUpload;
     overrides: VoiceRequestOverrides;

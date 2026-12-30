@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import multer from 'multer';
 
 import { createVoiceRouter } from './voice.routes.js';
@@ -9,7 +13,32 @@ const voiceTimeoutMs = Number.isFinite(parsedTimeoutMs) && parsedTimeoutMs > 0
   ? parsedTimeoutMs
   : DEFAULT_VOICE_TIMEOUT_MS;
 
+const geminiApiKeyFile = process.env.VOICE_GEMINI_API_KEY_FILE || '';
+const vocabularyFile = process.env.VOICE_VOCABULARY_FILE
+  || path.join(os.homedir(), '.cloudcli', 'voice-vocabulary.txt');
+
+// Both files are read per request, so a new key or word list needs no restart.
+async function readOptionalFile(filePath: string): Promise<string> {
+  try {
+    return await readFile(filePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  }
+}
+
 const voiceService = createVoiceService({
+  gemini: geminiApiKeyFile
+    ? {
+        // Empty means automatic language detection.
+        languageCodes: (process.env.VOICE_GEMINI_LANGUAGES || '')
+          .split(',').map((code) => code.trim()).filter(Boolean),
+        readApiKey: async () => (await readOptionalFile(geminiApiKeyFile)).trim(),
+        // One term per line; blank lines and `#` comments are skipped.
+        readVocabulary: async () => (await readOptionalFile(vocabularyFile))
+          .split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#')),
+      }
+    : undefined,
   defaults: {
     // The server-controlled URL is intentional: frontend-configured custom
     // backends are called directly by the browser and never become SSRF input.
@@ -27,7 +56,9 @@ const voiceService = createVoiceService({
       return await fetch(url, {
         redirect: 'manual',
         ...options,
-        signal: abortController.signal,
+        signal: options.signal
+          ? AbortSignal.any([options.signal, abortController.signal])
+          : abortController.signal,
       });
     } finally {
       clearTimeout(timeoutHandle);

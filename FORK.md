@@ -20,6 +20,18 @@ Code: `server/modules/usage` (`GET /api/usage/weekly`) and `src/modules/usage`.
 - Anthropic's weekly counter can lag behind your real use by a few hours, so a fresh week may briefly read 0%.
 - Without a login or network the bar shows time elapsed only, once a first reading has been saved.
 
+## Live dictation with Gemini
+
+With a Gemini API key the mic button streams to `gemini-transcribe-live-1`: words appear in the input box while you speak, **Stop** leaves the text to edit, **Send** or Enter stops and sends. If the live connection fails, the recording goes to `gemini-transcribe-1`, and after that to the configured voice backend (`VOICE_API_BASE_URL`), so nothing said is lost. Read-aloud is unchanged.
+
+| Variable | Meaning |
+|---|---|
+| `VOICE_GEMINI_API_KEY_FILE` | File holding the key. Unset = feature off. |
+| `VOICE_GEMINI_LANGUAGES` | Comma-separated BCP-47 codes, e.g. `en-US`. Empty = detect. |
+| `VOICE_VOCABULARY_FILE` | Names and jargon, one per line (default `~/.cloudcli/voice-vocabulary.txt`). Read on every use. |
+
+The key stays on the server; the browser gets a single-use token. On Google's free tier the audio may be used to improve Google's products. Code: `server/modules/voice`, `src/modules/chat/utils/liveDictation.ts`.
+
 ## Staying in sync with upstream
 
 ```bash

@@ -298,6 +298,7 @@ function ChatInterface({
     pendingSteers,
     handleSteerOutcome,
     handleVoiceTranscript,
+    handleVoicePreview,
     handleInputChange,
     handleKeyDown,
     handlePaste,
@@ -766,6 +767,7 @@ function ChatInterface({
           textareaRef={textareaRef}
           input={input}
           onVoiceTranscript={handleVoiceTranscript}
+          onVoicePreview={handleVoicePreview}
           onInputChange={handleInputChange}
           onTextareaClick={handleTextareaClick}
           onTextareaKeyDown={handleKeyDown}

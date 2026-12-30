@@ -127,6 +127,8 @@ type ChatComposerProps = {
   textareaRef: RefObject<HTMLTextAreaElement>;
   input: string;
   onVoiceTranscript?: (text: string, send?: boolean) => void;
+  /** Words recognised so far while dictating; null when the dictation is over. */
+  onVoicePreview?: (text: string | null) => void;
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -209,6 +211,7 @@ export default function ChatComposer({
   textareaRef,
   input,
   onVoiceTranscript,
+  onVoicePreview,
   onInputChange,
   onTextareaClick,
   onTextareaKeyDown,
@@ -269,12 +272,34 @@ export default function ChatComposer({
     if (voiceErrorTimer.current) clearTimeout(voiceErrorTimer.current);
   }, []);
   const noopTranscript = useCallback(() => {}, []);
-  const { state: voiceState, toggle: voiceToggle, stop: voiceStop } = useVoiceInput(
+  const { state: voiceState, isLive: isVoiceLive, toggle: voiceToggle, stop: voiceStop } = useVoiceInput(
     onVoiceTranscript ?? noopTranscript,
     handleVoiceError,
+    onVoicePreview,
   );
   const isRecording = voiceState === 'recording';
   const isTranscribing = voiceState === 'transcribing';
+
+  // While words stream in the box is read-only, and the send shortcut means "stop and
+  // send": letting it through would submit a half-recognised sentence.
+  const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!isVoiceLive) {
+      onTextareaKeyDown(event);
+      return;
+    }
+    const isSendKey = event.key === 'Enter' && !event.shiftKey && !event.altKey
+      && (!sendByCtrlEnter || event.ctrlKey || event.metaKey);
+    if (isSendKey) {
+      event.preventDefault();
+      if (isRecording) voiceStop({ send: true });
+    }
+  };
+
+  // Keep the newest dictated words in view once the text outgrows the box.
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (isVoiceLive && textarea) textarea.scrollTop = textarea.scrollHeight;
+  }, [input, isVoiceLive, textareaRef]);
 
   // Detect if an interactive panel that takes the person's answer is active:
   // a question from the agent, or an MCP server's request for input.
@@ -482,7 +507,8 @@ export default function ChatComposer({
               value={input}
               onChange={onInputChange}
               onClick={onTextareaClick}
-              onKeyDown={onTextareaKeyDown}
+              onKeyDown={handleTextareaKeyDown}
+              readOnly={isVoiceLive}
               onPaste={onTextareaPaste}
               onScroll={(event) => onTextareaScrollSync(event.target as HTMLTextAreaElement)}
               onFocus={() => onInputFocusChange?.(true)}

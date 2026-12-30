@@ -1699,13 +1699,39 @@ export function useChatComposerState({
   // A voice transcript either fills the input (to edit before sending) or, when the
   // user tapped "stop and send", is submitted straight away. Mirror the value into
   // inputValueRef synchronously so handleSubmit reads the new text, not the stale state.
-  const handleVoiceTranscript = useCallback((text: string, send?: boolean) => {
-    const base = inputValueRef.current.trim();
-    const next = base ? `${base} ${text}` : text;
+  //
+  // Live dictation previews into the same box, so the text typed before it is kept
+  // here: every preview, and then the transcript, is written after that text.
+  const voicePreviewRef = useRef<{ scope: string | null; base: string } | null>(null);
+  const writeVoiceText = useCallback((text: string) => {
+    const scope = draftScopeRef.current;
+    const preview = voicePreviewRef.current;
+    if (preview && preview.scope !== scope) {
+      // Another chat was opened mid-dictation: the words go to the open one.
+      if (preview.scope) writeDraftText(preview.scope, preview.base);
+      voicePreviewRef.current = null;
+    }
+    const base = voicePreviewRef.current?.base ?? inputValueRef.current;
+    const next = base.trim() ? `${base.trim()} ${text}` : text;
     setInput(next);
     inputValueRef.current = next;
-    if (send) handleSubmitRef.current?.(createFakeSubmitEvent());
+    return base;
   }, [setInput]);
+
+  const handleVoicePreview = useCallback((text: string | null) => {
+    if (text === null) {
+      voicePreviewRef.current = null;
+      return;
+    }
+    const base = writeVoiceText(text);
+    voicePreviewRef.current = { scope: draftScopeRef.current, base };
+  }, [writeVoiceText]);
+
+  const handleVoiceTranscript = useCallback((text: string, send?: boolean) => {
+    writeVoiceText(text);
+    voicePreviewRef.current = null;
+    if (send) handleSubmitRef.current?.(createFakeSubmitEvent());
+  }, [writeVoiceText]);
 
   useEffect(() => {
     inputValueRef.current = input;
@@ -2033,6 +2059,7 @@ export function useChatComposerState({
     pendingSteers: visiblePendingSteers,
     handleSteerOutcome,
     handleVoiceTranscript,
+    handleVoicePreview,
     handleInputChange,
     handleKeyDown,
     handlePaste,

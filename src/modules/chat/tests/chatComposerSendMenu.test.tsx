@@ -155,6 +155,7 @@ test('turn running, transcribing: the plain submit button is disabled, so a tap 
   const onAbortSession = vi.fn();
   const spy = vi.spyOn(useVoiceInputModule, 'useVoiceInput').mockReturnValue({
     state: 'transcribing',
+    isLive: false,
     toggle: () => undefined,
     stop: () => undefined,
   });
@@ -305,4 +306,27 @@ test('supportsSideQuestions false leaves the side-question button out of the bac
     .map((button) => button.textContent?.trim() ?? '')
     .filter((name) => name !== '');
   assert.deepEqual(names, ['Cancel', 'Queue', 'Send anyway']);
+});
+
+test('live dictation: Enter stops and sends instead of submitting half a sentence', () => {
+  const stop = vi.fn();
+  const onTextareaKeyDown = vi.fn();
+  const spy = vi.spyOn(useVoiceInputModule, 'useVoiceInput').mockReturnValue({
+    state: 'recording',
+    isLive: true,
+    toggle: () => undefined,
+    stop,
+  });
+
+  render(<UiPreferencesProvider><ChatComposer {...props({ onTextareaKeyDown })} /></UiPreferencesProvider>);
+  const box = screen.getByPlaceholderText('Message') as HTMLTextAreaElement;
+  assert.ok(box.readOnly, 'typing would be overwritten by the next words');
+
+  fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+  assert.equal(stop.mock.calls.length, 0, 'Shift+Enter does not send');
+  fireEvent.keyDown(box, { key: 'Enter' });
+  assert.deepEqual(stop.mock.calls, [[{ send: true }]]);
+  assert.equal(onTextareaKeyDown.mock.calls.length, 0, 'the normal submit path never sees the key');
+
+  spy.mockRestore();
 });

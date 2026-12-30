@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { startLiveDictation } from '@/modules/chat/utils/liveDictation';
+import type { LiveDictation } from '@/modules/chat/utils/liveDictation';
 import { transcribeVoice } from '@/shared/api';
 import type { VoiceInputState } from '@/shared/types';
 
@@ -25,15 +27,23 @@ function pickMime(): string {
 
 
 /**
- * Push-to-talk dictation. Records the mic, uploads to /api/voice/transcribe
- * (an OpenAI-compatible speech-to-text backend via the Express proxy), and
- * returns the transcript through onTranscript.
+ * Push-to-talk dictation. When the server offers live transcription, words are
+ * reported through onPreview while the user speaks. The mic is always recorded
+ * too: if live transcription is missing or fails, the recording is uploaded to
+ * /api/voice/transcribe (an OpenAI-compatible speech-to-text backend via the
+ * Express proxy). Either way the transcript arrives through onTranscript, and
+ * onPreview(null) then closes the preview.
  */
 export function useVoiceInput(
   onTranscript: (text: string, send?: boolean) => void,
   onError?: (msg: string) => void,
+  onPreview?: (text: string | null) => void,
 ) {
   const [state, setState] = useState<VoiceInputState>('idle');
+  // True once words are streaming into the input box: the composer locks the box
+  // for that time, because each update replaces what the last one wrote.
+  const [isLive, setIsLive] = useState(false);
+  const liveRef = useRef<LiveDictation | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
@@ -53,6 +63,8 @@ export function useVoiceInput(
     return () => {
       cancelledRef.current = true;
       startingRef.current = false;
+      liveRef.current?.cancel();
+      liveRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
       recorderRef.current = null;
@@ -81,20 +93,42 @@ export function useVoiceInput(
       };
 
       rec.onstop = async () => {
-        stopTracks();
-        if (cancelledRef.current) return;
+        const live = liveRef.current;
+        liveRef.current = null;
+        if (cancelledRef.current) {
+          live?.cancel();
+          stopTracks();
+          return;
+        }
         // Capture and clear the send intent for this stop before any async work.
         const shouldSend = sendRef.current;
         sendRef.current = false;
         const type = rec.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type });
         if (blob.size < 800) {
+          live?.cancel();
+          stopTracks();
+          setIsLive(false);
+          onPreview?.(null);
           setState('idle');
           onError?.('Recording too short');
           return;
         }
         setState('transcribing');
         try {
+          // Finish the live session before releasing the mic, so the last words get through.
+          const liveText = await live?.finish().catch((e) => {
+            console.warn('Live transcription failed, using the recording instead:', e);
+            return null;
+          });
+          stopTracks();
+          if (cancelledRef.current) return;
+          if (typeof liveText === 'string') {
+            if (liveText) onTranscript(liveText, shouldSend);
+            else onError?.('No speech detected');
+            return;
+          }
+
           const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
           const res = await transcribeVoice(blob, `recording.${ext}`);
           if (!res.ok) throw new Error(`transcribe ${res.status}`);
@@ -108,11 +142,21 @@ export function useVoiceInput(
             onError?.(`Transcription failed: ${e instanceof Error ? e.message : String(e)}`);
           }
         } finally {
-          if (!cancelledRef.current) setState('idle');
+          stopTracks();
+          if (!cancelledRef.current) {
+            setIsLive(false);
+            onPreview?.(null);
+            setState('idle');
+          }
         }
       };
 
       rec.start();
+      liveRef.current = startLiveDictation(stream, (text) => {
+        if (cancelledRef.current) return;
+        setIsLive(true);
+        onPreview?.(text);
+      });
       setState('recording');
     } catch (e) {
       recorderRef.current = null;
@@ -127,7 +171,7 @@ export function useVoiceInput(
     } finally {
       startingRef.current = false;
     }
-  }, [onTranscript, onError]);
+  }, [onTranscript, onError, onPreview]);
 
   // Stop recording. Pass { send: true } to auto-send the transcript once it's ready.
   // Guard on the recorder's own state (not React state) so a double tap, or the mic
@@ -145,5 +189,5 @@ export function useVoiceInput(
     else if (state === 'idle') start();
   }, [state, start, stop]);
 
-  return { state, toggle, stop };
+  return { state, isLive, toggle, stop };
 }

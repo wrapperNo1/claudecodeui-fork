@@ -646,6 +646,8 @@ export const api = {
 
   voice: {
     health: () => get('/api/voice/health'),
+    // Answers 404 when the server has no live transcription configured.
+    liveSession: () => post('/api/voice/live-session'),
     transcribe: (formData: FormData, headers: Record<string, string> = {}) =>
       authenticatedFetch('/api/voice/transcribe', {
         method: 'POST',
