@@ -1874,7 +1874,8 @@ export type VoiceLiveSession = {
  * contract with handwritten fetch fakes and never patch global state.
  */
 export type VoiceService = {
-  getHealth(): { configured: boolean };
+  /** `configured`: a full voice backend exists. `dictation`: speech-to-text works, with or without one. */
+  getHealth(): { configured: boolean; dictation: boolean };
   createLiveSession(): Promise<VoiceServiceResult<VoiceLiveSession>>;
   transcribe(input: {
     audio: VoiceAudioUpload;

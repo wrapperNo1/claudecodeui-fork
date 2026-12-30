@@ -20,7 +20,15 @@ test('reports whether the server-controlled backend is configured', () => {
     },
   });
 
-  assert.deepEqual(service.getHealth(), { configured: false });
+  assert.deepEqual(service.getHealth(), { configured: false, dictation: false });
+
+  const geminiOnly = createVoiceService({
+    defaults: { ...defaults, baseUrl: '' },
+    timeoutMs: 1_000,
+    gemini: { languageCodes: [], readApiKey: async () => 'k', readVocabulary: async () => [] },
+    fetchBackend: async () => new Response(),
+  });
+  assert.deepEqual(geminiOnly.getHealth(), { configured: false, dictation: true });
 });
 
 test('transcribes with injected fetch and request-level credential/model overrides', async () => {

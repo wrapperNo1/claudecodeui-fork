@@ -5,16 +5,20 @@ import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { readVoiceConfig, VOICE_CONFIG_SYNC_EVENT } from '@/shared/voiceConfig';
 
 // Voice UI is gated on the `voiceEnabled` UI preference (toggled in Quick Settings /
-// the Settings modal) and a configured voice backend.
-let healthRequest: Promise<boolean> | null = null;
+// the Settings modal) and on what the server can do: a voice backend covers dictation
+// and read-aloud, a Gemini key alone covers dictation only.
+type VoiceFeature = 'dictation' | 'readAloud';
+type VoiceHealth = Record<VoiceFeature, boolean>;
 
-function checkVoiceHealth(): Promise<boolean> {
+let healthRequest: Promise<VoiceHealth> | null = null;
+
+function checkVoiceHealth(): Promise<VoiceHealth> {
   if (healthRequest) return healthRequest;
   const request = api.voice.health()
     .then(async (response) => {
       if (!response.ok) throw new Error(`Voice health check failed (${response.status})`);
       const data = await response.json();
-      return data?.configured === true;
+      return { readAloud: data?.configured === true, dictation: data?.dictation === true };
     })
     .finally(() => {
       healthRequest = null;
@@ -23,7 +27,7 @@ function checkVoiceHealth(): Promise<boolean> {
   return request;
 }
 
-export function useVoiceAvailable(): boolean {
+export function useVoiceAvailable(feature: VoiceFeature): boolean {
   // Read through the shared preferences owner. This used to re-parse the
   // preferences blob and register its own storage + sync listeners, once per
   // assistant message row.
@@ -46,7 +50,7 @@ export function useVoiceAvailable(): boolean {
       const id = ++requestId;
       try {
         const result = await checkVoiceHealth();
-        if (active && id === requestId) setAvailable(result);
+        if (active && id === requestId) setAvailable(result[feature]);
       } catch {
         if (active && id === requestId) setAvailable(false);
       }
@@ -58,7 +62,7 @@ export function useVoiceAvailable(): boolean {
       active = false;
       window.removeEventListener(VOICE_CONFIG_SYNC_EVENT, check);
     };
-  }, [enabled]);
+  }, [enabled, feature]);
 
   return enabled && available;
 }

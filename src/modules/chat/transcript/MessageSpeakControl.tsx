@@ -12,7 +12,7 @@ import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
  */
 const MessageSpeakControl = ({ content }: { content: string }) => {
   const { t } = useTranslation('chat');
-  const available = useVoiceAvailable();
+  const available = useVoiceAvailable('readAloud');
   const { state, toggle, error } = useTts(() => content);
 
   if (!available) return null;

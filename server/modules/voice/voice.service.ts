@@ -195,7 +195,10 @@ export function createVoiceService(dependencies: VoiceServiceDependencies): Voic
   }
 
   return {
-    getHealth: () => ({ configured: Boolean(dependencies.defaults.baseUrl) }),
+    getHealth: () => {
+      const configured = Boolean(dependencies.defaults.baseUrl);
+      return { configured, dictation: configured || Boolean(dependencies.gemini) };
+    },
 
     async createLiveSession() {
       const { gemini } = dependencies;
