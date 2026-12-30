@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 type MachineInfo = { machine: string; role: 'primary' | 'failover' };
 
@@ -11,6 +11,8 @@ const POLL_MS = 15_000;
 function MachineBadge() {
   const [info, setInfo] = useState<MachineInfo | null>(null);
   const [offline, setOffline] = useState(false);
+  // Session ids differ between machines, so a list loaded from one must not be merged with another's.
+  const machineRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -19,6 +21,11 @@ function MachineBadge() {
         const response = await fetch('/health', { cache: 'no-store' });
         const body = (await response.json()) as Partial<MachineInfo>;
         if (!cancelled && body.machine) {
+          if (machineRef.current && machineRef.current !== body.machine) {
+            window.location.reload();
+            return;
+          }
+          machineRef.current = body.machine;
           setInfo({ machine: body.machine, role: body.role === 'failover' ? 'failover' : 'primary' });
           setOffline(false);
         }
