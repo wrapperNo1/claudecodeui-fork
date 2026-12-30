@@ -176,3 +176,20 @@ test('a turn Google ends while the user is still talking counts as a failure', a
   await flush();
   await expect(transcript.finish()).rejects.toThrow('ended early');
 });
+
+test('names the recogniser splits are rejoined in previews and in the final text', async () => {
+  vi.mocked(api.voice.liveSession).mockResolvedValueOnce(new Response(JSON.stringify({
+    websocketUrl: 'wss://live.example',
+    setup: { inputAudioTranscription: { customVocabulary: ['CloudCLI'] } },
+  })));
+  const previews: string[] = [];
+  const transcript = createLiveTranscript((text) => previews.push(text));
+  const socket = await openSocket();
+  socket.interim('open cloud CLI');
+  await flush();
+  const finished = transcript.finish();
+  socket.final('Open Cloud CLI.');
+  socket.receive({ serverContent: { generationComplete: true } });
+  await expect(finished).resolves.toBe('Open CloudCLI.');
+  expect(previews).toEqual(['open CloudCLI', 'Open CloudCLI.']);
+});

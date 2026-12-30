@@ -925,7 +925,10 @@ type CommandModalKind = 'help' | 'models' | 'cost' | 'status';
 export type VoiceInputState = 'idle' | 'recording' | 'transcribing';
 
 /** One live transcription session issued by `POST /api/voice/live-session`: the single-use WebSocket URL and the setup message to send first. */
-export type VoiceLiveSession = { websocketUrl: string; setup: Record<string, unknown> };
+export type VoiceLiveSession = {
+  websocketUrl: string;
+  setup: Record<string, unknown> & { inputAudioTranscription?: { customVocabulary?: string[] } };
+};
 
 /** Immutable snapshot of the app-level text-to-speech player for one utterance — its play state plus any error message — read by components so read-aloud state survives re-renders and chat switches. */
 export type VoiceSnapshot = { state: VoicePlayState; error: string | null };

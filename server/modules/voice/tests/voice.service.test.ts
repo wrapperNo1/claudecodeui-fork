@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { joinSplitTerms } from '../../../../shared/voiceVocabulary.js';
 import { createVoiceService } from '../voice.service.js';
 
 const defaults = {
@@ -181,7 +182,7 @@ test('transcribes a recording with Gemini first and falls back to the voice back
     const service = createVoiceService({
       defaults,
       timeoutMs: 1_000,
-      gemini: { languageCodes: ['en-US'], readApiKey: async () => 'k', readVocabulary: async () => ['ML2'] },
+      gemini: { languageCodes: ['en-US'], readApiKey: async () => 'k', readVocabulary: async () => ['ML2', 'CloudCLI'] },
       fetchBackend: async (url, options) => {
         urls.push(url);
         if (!url.includes('generativelanguage')) return new Response(JSON.stringify({ text: 'from whisper' }));
@@ -196,9 +197,9 @@ test('transcribes a recording with Gemini first and falls back to the voice back
     return { result, urls, geminiBody };
   };
 
-  const answer = { candidates: [{ content: { parts: [{ text: 'from ' }, { text: 'gemini' }] } }] };
+  const answer = { candidates: [{ content: { parts: [{ text: 'Cloud CLI from ' }, { text: 'gemini' }] } }] };
   const good = await run(() => new Response(JSON.stringify(answer)));
-  assert.deepEqual(good.result, { ok: true, value: { text: 'from gemini' } });
+  assert.deepEqual(good.result, { ok: true, value: { text: 'CloudCLI from gemini' } });
   assert.equal(good.urls.length, 1);
   assert.equal(JSON.parse(good.geminiBody).contents[0].parts[0].inlineData.mimeType, 'audio/webm');
 
@@ -207,4 +208,14 @@ test('transcribes a recording with Gemini first and falls back to the voice back
     assert.deepEqual(fallback.result, { ok: true, value: { text: 'from whisper' } });
     assert.equal(fallback.urls.length, 2);
   }
+});
+
+test('rejoins only names with an inner capital, and only as whole words', () => {
+  const terms = ['CloudCLI', 'ComfyUI', 'GitHub', 'Notion', 'Home Assistant', 'n8n'];
+  assert.equal(
+    joinSplitTerms("Cloud CLI's Comfy UI, git hub and cloud-cli", terms),
+    "CloudCLI's ComfyUI, GitHub and CloudCLI",
+  );
+  const untouched = 'the notion of cloud clients and digit hub';
+  assert.equal(joinSplitTerms(untouched, terms), untouched);
 });

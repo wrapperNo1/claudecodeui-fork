@@ -7,6 +7,8 @@ import type {
   VoiceSpeechPayload,
 } from '@/shared/types.js';
 
+import { joinSplitTerms } from '../../../shared/voiceVocabulary.js';
+
 type VoiceServiceDependencies = {
   defaults: {
     baseUrl: string;
@@ -187,7 +189,8 @@ export function createVoiceService(dependencies: VoiceServiceDependencies): Voic
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const parts = ((await response.json()) as GeminiFileResponse).candidates?.[0]?.content?.parts ?? [];
       // An empty answer goes to the voice backend too: it may be silence, or a refusal.
-      return parts.map((part) => part.text ?? '').join('').trim() || null;
+      const text = parts.map((part) => part.text ?? '').join('').trim();
+      return joinSplitTerms(text, vocabulary) || null;
     } catch (error) {
       console.warn('[voice] Gemini transcription failed, using the voice backend:', error instanceof Error ? error.message : error);
       return null;

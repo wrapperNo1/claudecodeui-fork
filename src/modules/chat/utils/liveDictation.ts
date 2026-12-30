@@ -1,6 +1,10 @@
 import { api } from '@/shared/api';
 import type { VoiceLiveSession } from '@/shared/types';
 
+// Shared with the server, so it lives outside src where the @/ alias cannot reach.
+// oxlint-disable-next-line eslint/no-restricted-imports
+import { joinSplitTerms } from '../../../../shared/voiceVocabulary.js';
+
 /**
  * Live dictation over the Gemini Live API. The browser streams 16 kHz PCM straight
  * to Google with a single-use token from the CloudCLI server and gets the words
@@ -81,6 +85,7 @@ function openSegment(onText: () => void): Segment {
   let waiting: Int16Array[] = [];
   let finalText = '';
   let interimText = '';
+  let vocabulary: string[] = [];
 
   let resolveDone: (text: string) => void = () => undefined;
   let rejectDone: (error: Error) => void = () => undefined;
@@ -91,7 +96,7 @@ function openSegment(onText: () => void): Segment {
   // The failure is reported when the dictation finishes, not as an unhandled rejection.
   done.catch(() => undefined);
 
-  const text = () => `${finalText} ${interimText}`.trim();
+  const text = () => joinSplitTerms(`${finalText} ${interimText}`.trim(), vocabulary);
   const settle = (error?: Error) => {
     if (settled) return;
     settled = true;
@@ -143,6 +148,7 @@ function openSegment(onText: () => void): Segment {
   requestSession()
     .then((session) => {
       if (settled) return;
+      vocabulary = session.setup.inputAudioTranscription?.customVocabulary ?? [];
       socket = new WebSocket(session.websocketUrl);
       // Message bodies may need async decoding; the chain keeps them in order.
       let queue = Promise.resolve();
